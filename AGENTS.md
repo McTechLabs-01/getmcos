@@ -22,9 +22,12 @@ use the editor.
 - **AI gateway.** Keep model calls on Lovable's gateway, and keep
   `LOVABLE_API_KEY` out of browser code.
 - **Connectors.** Lovable provides native connectors. `list_connectors` shows
-  which are enabled; `get_connector_setup_url` only returns the dashboard link. When a
-  connector is enabled, calls go through the connector gateway and need
-  `LOVABLE_API_KEY`. When Lovable does not provide one, users can bring their
-  own key and store it in Secrets.
+  which are enabled; `get_connector_setup_url` only returns the dashboard link. When
+  a connector is enabled, calls go through the connector gateway and need
+  `LOVABLE_API_KEY`.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+- Keep McOS public site copy in the `site_content` table and releases in `releases`, so admins can publish changes without a redeploy.
+- Keep native McOS endpoints under `/api/public/` in the catch-all server route; app-internal writes use authenticated TanStack server functions.
+- Product keys and activation tokens are generated and encrypted or hashed only in `*.server.ts`; clients receive full keys only through owner/admin-authorized responses.
