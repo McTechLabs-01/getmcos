@@ -51,7 +51,7 @@ function Navigation({ onClick }: { onClick?: () => void }) {
           <McosBadge /><span className="sidebar-label text-2xl font-black tracking-[-0.07em]">Mc<span className="gradient-text">OS</span></span>
         </Link>
       </div>
-      <nav className="flex-1 space-y-1 overflow-y-auto overflow-x-hidden px-3 py-3" aria-label="Main navigation">
+      <nav className="sidebar-nav flex-1 space-y-1 overflow-y-auto overflow-x-hidden px-3 py-3" aria-label="Main navigation">
         {items.map((item) => <NavLink key={item.to} item={item} onClick={onClick} />)}
         {isAdmin ? <NavLink item={{ to: "/admin", label: "Admin", icon: HardDrive }} onClick={onClick} /> : null}
       </nav>
