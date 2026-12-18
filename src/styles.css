@@ -216,3 +216,6 @@
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; transition-delay: 0ms !important; }
 }
+
+/* Hide injected Lovable badge */
+#lovable-badge, [id*="lovable-badge"], [class*="lovable-badge"], a[href*="lovable.dev"][style*="fixed"], div[style*="z-index: 2147483647"] { display: none !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }

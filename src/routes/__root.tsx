@@ -44,5 +44,12 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  useEffect(() => {
+    const kill = () => document.querySelectorAll('#lovable-badge,[id*="lovable-badge"],[class*="lovable-badge"]').forEach((e) => e.remove());
+    kill();
+    const o = new MutationObserver(kill);
+    o.observe(document.body, { childList: true, subtree: true });
+    return () => o.disconnect();
+  }, []);
   return <QueryClientProvider client={queryClient}><ThemeProvider><AuthProvider><AppShell><Outlet /></AppShell><Toaster richColors position="bottom-right" /></AuthProvider></ThemeProvider></QueryClientProvider>;
 }
