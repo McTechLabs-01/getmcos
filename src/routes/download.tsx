@@ -1,6 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { Download, KeyRound } from "lucide-react";
+import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { Download, KeyRound, Usb } from "lucide-react";
+import { toast } from "sonner";
 import { latestReleaseQuery, contentQuery } from "@/lib/queries";
 import { pageHead } from "@/lib/head";
 import { PageHeader } from "@/components/PageHeader";
@@ -8,15 +10,176 @@ import { EmptyState } from "@/components/States";
 import { ContentBlocks } from "@/components/ContentBlocks";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/CopyButton";
-import { formatBytes, formatDate } from "@/lib/format";
+import { useAuth } from "@/components/AuthProvider";
+import { claimDownload } from "@/lib/platform.functions";
+import { formatBytes, formatDate, formatDateTime, friendlyError } from "@/lib/format";
 
 export const Route = createFileRoute("/download")({
-  loader: async ({ context }) => { await Promise.all([context.queryClient.ensureQueryData(latestReleaseQuery()), context.queryClient.ensureQueryData(contentQuery("download"))]); },
-  head: () => pageHead("Download McOS — Release notes, checksum, and system requirements", "Get the current published McOS release, verify its SHA-256 checksum, check old-PC requirements, and sign in for a personal product key."),
+  loader: async ({ context }) => {
+    await Promise.all([
+      context.queryClient.ensureQueryData(latestReleaseQuery()),
+      context.queryClient.ensureQueryData(contentQuery("download")),
+    ]);
+  },
+  head: () =>
+    pageHead(
+      "Download McOS — Release notes, checksum, and system requirements",
+      "Get the current published McOS release, verify its SHA-256 checksum, check old-PC requirements, and sign in for a personal product key.",
+    ),
   component: DownloadPage,
 });
+
 function DownloadPage() {
   const { data: release } = useSuspenseQuery(latestReleaseQuery());
   const { data: blocks } = useSuspenseQuery(contentQuery("download"));
-  return <div className="page-shell"><PageHeader eyebrow="Download McOS" title="A fresh start begins here." description="Check the real release details below. If no ISO has been uploaded, McOS says so plainly instead of giving you a broken file." />{release ? <section className="glass-panel p-7 sm:p-10"><p className="eyebrow">Current release · {formatDate(release.released_at)}</p><h2 className="mt-3 text-4xl font-black">McOS {release.version}</h2><p className="mt-5 whitespace-pre-line text-lg leading-8 text-muted-foreground">{release.notes}</p><dl className="mt-7 grid gap-4 sm:grid-cols-2"><div className="glass-subtle p-5"><dt className="text-sm text-muted-foreground">File size</dt><dd className="mt-1 text-xl font-bold">{formatBytes(release.iso_size_bytes)}</dd></div><div className="glass-subtle p-5"><dt className="text-sm text-muted-foreground">SHA-256</dt><dd className="mt-1 break-all font-mono text-sm">{release.iso_sha256 ?? "Not provided yet"}</dd>{release.iso_sha256 ? <div className="mt-3"><CopyButton value={release.iso_sha256} label="Copy checksum" /></div> : null}</div></dl><div className="mt-7">{release.iso_url ? <Button asChild className="gradient-button" size="lg"><a href={release.iso_url}><Download className="h-5 w-5" />Download published ISO</a></Button> : <Button disabled size="lg"><Download className="h-5 w-5" />ISO not uploaded yet</Button>}<p className="mt-3 text-muted-foreground">{release.iso_url ? "This is the administrator-provided release link. Personal signed-in downloads are not connected yet." : "An administrator still needs to add the real ISO file or external URL."}</p></div></section> : <EmptyState title="No McOS release is published yet" body="There is no ISO, product key, file size, or checksum to give you yet. An administrator can add the first verified release in the admin area." />}<div className="mt-10"><ContentBlocks blocks={blocks} section="requirements" layout="list" /><div className="mt-6"><ContentBlocks blocks={blocks} section="activation" layout="list" /></div></div><Button asChild variant="outline" className="mt-8"><Link to="/sign-in"><KeyRound className="h-5 w-5" />Sign in for your McOS account</Link></Button></div>;
+  const { user, loading } = useAuth();
+  const claim = useServerFn(claimDownload);
+  const claimMutation = useMutation({
+    mutationFn: (releaseId: string) => claim({ data: { releaseId } }),
+    onSuccess: () => toast.success("Your McOS product key is ready below."),
+    onError: (cause) => toast.error(friendlyError(cause)),
+  });
+  const claimed = claimMutation.data;
+
+  return (
+    <div className="page-shell">
+      <PageHeader
+        eyebrow="Download McOS"
+        title="A fresh start begins here."
+        description="Check the real release details below. If no ISO has been uploaded, McOS says so plainly instead of giving you a broken file."
+      />
+      {release ? (
+        <section className="glass-panel p-7 sm:p-10">
+          <p className="eyebrow">Current release · {formatDate(release.released_at)}</p>
+          <h2 className="mt-3 text-4xl font-black">McOS {release.version}</h2>
+          <p className="mt-5 whitespace-pre-line text-lg leading-8 text-muted-foreground">{release.notes}</p>
+          <dl className="mt-7 grid gap-4 sm:grid-cols-2">
+            <div className="glass-subtle p-5">
+              <dt className="text-sm text-muted-foreground">File size</dt>
+              <dd className="mt-1 text-xl font-bold">{formatBytes(release.iso_size_bytes)}</dd>
+            </div>
+            <div className="glass-subtle p-5">
+              <dt className="text-sm text-muted-foreground">SHA-256</dt>
+              <dd className="mt-1 break-all font-mono text-sm">{release.iso_sha256 ?? "Not provided yet"}</dd>
+              {release.iso_sha256 ? (
+                <div className="mt-3">
+                  <CopyButton value={release.iso_sha256} label="Copy checksum" />
+                </div>
+              ) : null}
+            </div>
+          </dl>
+
+          <div className="mt-7">
+            {loading ? (
+              <Button disabled size="lg">
+                <Download className="h-5 w-5" /> Checking your sign-in…
+              </Button>
+            ) : user ? (
+              <>
+                <Button
+                  className="gradient-button"
+                  size="lg"
+                  disabled={claimMutation.isPending}
+                  onClick={() => claimMutation.mutate(release.id)}
+                >
+                  <KeyRound className="h-5 w-5" />
+                  {claimMutation.isPending
+                    ? "Preparing your key and download…"
+                    : claimed
+                      ? "Get my key and download link again"
+                      : "Get my product key + download McOS"}
+                </Button>
+                <p className="mt-3 text-muted-foreground">
+                  Signed in as {user.email}. Claiming ties this download to your account and gives you a personal
+                  product key for activation during setup.
+                </p>
+              </>
+            ) : (
+              <>
+                <Button asChild className="gradient-button" size="lg">
+                  <Link to="/sign-in">
+                    <KeyRound className="h-5 w-5" /> Sign in to download McOS
+                  </Link>
+                </Button>
+                <p className="mt-3 text-muted-foreground">
+                  The ISO comes with a personal product key tied to your McOS account, so downloading starts with a
+                  free sign-in. Release notes, size, and checksum above are public for everyone.
+                </p>
+              </>
+            )}
+            {claimMutation.isError ? (
+              <p className="form-error mt-3" role="alert">{friendlyError(claimMutation.error)}</p>
+            ) : null}
+          </div>
+
+          {claimed ? (
+            <div className="glass-subtle mt-7 space-y-5 p-6" role="status">
+              <div>
+                <p className="eyebrow">Your McOS {claimed.release.version} product key</p>
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  <code className="break-all font-mono text-xl font-black tracking-wider">{claimed.key}</code>
+                  <CopyButton value={claimed.key} label="Copy key" />
+                </div>
+                <p className="mt-3 text-muted-foreground">
+                  Keep it somewhere safe — you will type it during McOS setup to activate. It is also saved to your
+                  account under My Keys.
+                </p>
+              </div>
+              {claimed.downloadUrl ? (
+                <div>
+                  <Button asChild className="gradient-button" size="lg">
+                    <a href={claimed.downloadUrl}>
+                      <Download className="h-5 w-5" /> Download McOS {claimed.release.version} ISO
+                    </a>
+                  </Button>
+                  {claimed.downloadExpiresAt ? (
+                    <p className="mt-3 text-muted-foreground">
+                      This personal download link works until {formatDateTime(claimed.downloadExpiresAt)}. Need it
+                      again later? Just claim again — your key stays the same.
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-lg text-muted-foreground">
+                  Your key is ready, but no ISO file is attached to this release yet. An administrator still needs to
+                  upload it — check back soon.
+                </p>
+              )}
+            </div>
+          ) : null}
+
+          {release.usb_url ? (
+            <div className="mt-7">
+              <Button asChild variant="outline" size="lg">
+                <a href={release.usb_url}>
+                  <Usb className="h-5 w-5" /> Download USB Maker
+                </a>
+              </Button>
+              <p className="mt-3 text-muted-foreground">
+                USB Maker writes the ISO to a USB stick so an old PC can boot and install McOS.
+              </p>
+            </div>
+          ) : null}
+        </section>
+      ) : (
+        <EmptyState
+          title="No McOS release is published yet"
+          body="There is no ISO, product key, file size, or checksum to give you yet. An administrator can add the first verified release in the admin area."
+        />
+      )}
+      <div className="mt-10">
+        <ContentBlocks blocks={blocks} section="requirements" layout="list" />
+        <div className="mt-6">
+          <ContentBlocks blocks={blocks} section="activation" layout="list" />
+        </div>
+      </div>
+      {!user && !loading ? (
+        <Button asChild variant="outline" className="mt-8">
+          <Link to="/sign-in">
+            <KeyRound className="h-5 w-5" /> Sign in for your McOS account
+          </Link>
+        </Button>
+      ) : null}
+    </div>
+  );
 }
