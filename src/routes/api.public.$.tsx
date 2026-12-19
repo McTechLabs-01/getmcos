@@ -11,12 +11,19 @@ import type { Json } from "@/integrations/supabase/types";
 //   POST   devices/register        (Bearer) { fingerprint, device_name, model?, mcos_version? }
 //   POST   devices/heartbeat       (Bearer) { device_id | fingerprint, mcos_version? }
 //   GET    devices                 (Bearer)
+//   POST   devices/rename          (Bearer) { id, name }
+//   DELETE devices?id=             (Bearer; soft-remove owned device)
+//   POST   devices/remove          (Bearer) { id }   (alias of DELETE devices)
 //   POST   activate                (Bearer) { product_key, device_id | fingerprint + device_name... }
 //   POST   activate/validate       { activation_token, fingerprint? }   (no session needed)
 //   POST   cloud/upload            (Bearer, multipart: file + path)
 //   GET    cloud/list              (Bearer) ?folder_path=
 //   GET    cloud/download          (Bearer) ?path= | ?id=   -> signed URL JSON
 //   DELETE cloud/file              (Bearer) ?path= | ?id=
+//   POST   cloud/share             (Bearer) { id } -> { url, expires_at } (7-day signed URL)
+//   GET    cloud/share             (Bearer) ?id=    (alias)
+//   POST   support                 (Bearer) { subject, message, diagnostics? } -> { ok, id }
+//   GET    support                 (Bearer) -> { tickets: [{ id, subject, status, created_at }] }
 //   POST   cloud/settings-backup   (Bearer) { device_id | fingerprint, settings }
 //   GET    cloud/settings-backup   (Bearer) ?device_id=
 //   GET    release/latest          (public)
@@ -54,6 +61,7 @@ const DEVICE_COLUMNS =
   "id,user_id,device_name,model,mcos_version,fingerprint,last_seen_at,removed_at,created_at";
 const FILE_COLUMNS = "id,path,name,folder_path,storage_path,size_bytes,mime_type,created_at,updated_at";
 const SIGNED_URL_TTL_SECONDS = 60 * 60;
+const SHARE_URL_TTL_SECONDS = 7 * 24 * 60 * 60;
 const MAX_JSON_BYTES = 2_000_000;
 const MAX_SETTINGS_BYTES = 1_000_000;
 
@@ -829,6 +837,186 @@ async function handleSettingsBackupGet(request: Request, admin: Admin, url: URL)
       model: deviceById.get(backup.device_id)?.model ?? "",
     })),
   });
+}
+
+// --- McOS Home 1.2.0: cloud share links, support, device management ---
+
+async function handleCloudShare(
+  request: Request,
+  admin: Admin,
+  auth: AuthenticatedUser,
+  url: URL,
+): Promise<Response> {
+  rateLimit(request, "cloud-share", 60, 10 * 60 * 1000);
+  let id = queryUuid(url, "id") ?? queryUuid(url, "file_id");
+  let rawPath = url.searchParams.get("path") ?? undefined;
+  if (request.method === "POST") {
+    const body = await parseJsonBody(request, true);
+    id = id ?? pickUuid(body, ["id", "file_id", "fileId"], "id");
+    rawPath = rawPath ?? pickString(body, ["path"], { maxLength: 1024 });
+  }
+  if (!id && !rawPath) throw badRequest("A file id is required.");
+
+  let query = admin.from("cloud_files").select(FILE_COLUMNS).eq("user_id", auth.userId);
+  if (id) {
+    query = query.eq("id", id);
+  } else {
+    const path = normalizeCloudPath(rawPath!);
+    if (!path) throw badRequest("That file path is not valid.");
+    query = query.eq("path", path);
+  }
+  const { data: file, error } = await query.maybeSingle();
+  if (error) throw new ApiError(500, "internal_error", "That file could not be loaded.");
+  if (!file) throw new ApiError(404, "file_not_found", "That file was not found.");
+
+  const { data: signed, error: signError } = await admin.storage
+    .from("cloud-files")
+    .createSignedUrl(file.storage_path, SHARE_URL_TTL_SECONDS);
+  if (signError || !signed?.signedUrl) {
+    throw new ApiError(500, "internal_error", "A share link could not be created.");
+  }
+  return jsonResponse({
+    ok: true,
+    url: signed.signedUrl,
+    share_url: signed.signedUrl,
+    expires_at: new Date(Date.now() + SHARE_URL_TTL_SECONDS * 1000).toISOString(),
+    file,
+  });
+}
+
+async function handleSupportPost(
+  request: Request,
+  admin: Admin,
+  auth: AuthenticatedUser,
+): Promise<Response> {
+  rateLimit(request, "support", 10, 10 * 60 * 1000);
+  const body = await parseJsonBody(request);
+  const subject = pickString(body, ["subject"], { required: true, maxLength: 200 })!;
+  const message = pickString(body, ["message"], { required: true, maxLength: 4000 })!;
+  const rawDiagnostics = body["diagnostics"];
+  let diagnostics: string | undefined;
+  if (typeof rawDiagnostics === "string" && rawDiagnostics.trim()) {
+    diagnostics = rawDiagnostics.trim();
+  } else if (rawDiagnostics && typeof rawDiagnostics === "object") {
+    diagnostics = JSON.stringify(rawDiagnostics, null, 2);
+  }
+  if (diagnostics && diagnostics.length > 8000) {
+    throw badRequest("diagnostics is too long.");
+  }
+  // support_messages has no subject/diagnostics columns: fold both into message.
+  const fullMessage = [
+    `Subject: ${subject}`,
+    "",
+    message,
+    ...(diagnostics ? ["", "--- Diagnostics ---", diagnostics] : []),
+  ].join("\n");
+  const email = (auth.profile.email || auth.email).toLowerCase();
+  const name = auth.profile.display_name?.trim() || email.split("@")[0] || "McOS user";
+  const { data, error } = await admin
+    .from("support_messages")
+    .insert({ name, email, message: fullMessage })
+    .select("id,status,created_at")
+    .single();
+  if (error || !data) {
+    throw new ApiError(500, "internal_error", "Your support message could not be saved.");
+  }
+  return jsonResponse({ ok: true, id: data.id, status: data.status, created_at: data.created_at });
+}
+
+async function handleSupportGet(
+  request: Request,
+  admin: Admin,
+  auth: AuthenticatedUser,
+): Promise<Response> {
+  rateLimit(request, "support", 60, 10 * 60 * 1000);
+  const email = (auth.profile.email || auth.email).toLowerCase();
+  // Case-insensitive exact match (escape ilike wildcards in the address).
+  const pattern = email.replace(/([\\%_])/g, "\\$1");
+  const { data, error } = await admin
+    .from("support_messages")
+    .select("id,message,status,created_at")
+    .ilike("email", pattern)
+    .order("created_at", { ascending: false })
+    .limit(50);
+  if (error) throw new ApiError(500, "internal_error", "Your support tickets could not be loaded.");
+  const tickets = (data ?? []).map((row) => {
+    const firstLine = row.message.split("\n", 1)[0]?.trim() ?? "";
+    const subject = firstLine.toLowerCase().startsWith("subject:")
+      ? firstLine.slice("subject:".length).trim() || null
+      : null;
+    return { id: row.id, subject, status: row.status, created_at: row.created_at };
+  });
+  return jsonResponse({ tickets });
+}
+
+async function handleDeviceRename(
+  request: Request,
+  admin: Admin,
+  auth: AuthenticatedUser,
+): Promise<Response> {
+  rateLimit(request, "devices", 60, 10 * 60 * 1000);
+  const body = await parseJsonBody(request);
+  const id = pickUuid(body, ["id", "device_id", "deviceId"], "id");
+  if (!id) throw badRequest("A device id is required.");
+  const name = pickString(body, ["name", "device_name", "deviceName"], {
+    required: true,
+    maxLength: 80,
+    label: "name",
+  })!;
+  const { data, error } = await admin
+    .from("devices")
+    .update({ device_name: name })
+    .eq("id", id)
+    .eq("user_id", auth.userId)
+    .is("removed_at", null)
+    .select(DEVICE_COLUMNS)
+    .maybeSingle();
+  if (error) throw new ApiError(500, "internal_error", "That device could not be renamed.");
+  if (!data) throw new ApiError(404, "device_not_found", "That device was not found.");
+  return jsonResponse({ ok: true, device: data });
+}
+
+async function handleDeviceRemove(
+  request: Request,
+  admin: Admin,
+  auth: AuthenticatedUser,
+  url: URL,
+): Promise<Response> {
+  rateLimit(request, "devices", 60, 10 * 60 * 1000);
+  let id = queryUuid(url, "id") ?? queryUuid(url, "device_id");
+  if (!id && request.method === "POST") {
+    const body = await parseJsonBody(request, true);
+    id = pickUuid(body, ["id", "device_id", "deviceId"], "id");
+  }
+  if (!id) throw badRequest("A device id is required.");
+  const { data, error } = await admin
+    .from("devices")
+    .update({ removed_at: new Date().toISOString() })
+    .eq("id", id)
+    .eq("user_id", auth.userId)
+    .is("removed_at", null)
+    .select(DEVICE_COLUMNS)
+    .maybeSingle();
+  if (error) throw new ApiError(500, "internal_error", "That device could not be removed.");
+  if (!data) {
+    // Idempotent for an already-removed owned device; 404 otherwise.
+    const { data: existing, error: existingError } = await admin
+      .from("devices")
+      .select("id")
+      .eq("id", id)
+      .eq("user_id", auth.userId)
+      .maybeSingle();
+    if (existingError) throw new ApiError(500, "internal_error", "That device could not be removed.");
+    if (!existing) throw new ApiError(404, "device_not_found", "That device was not found.");
+    return jsonResponse({ ok: true, id, already_removed: true });
+  }
+  await admin
+    .from("activation_tokens")
+    .update({ revoked_at: new Date().toISOString() })
+    .eq("device_id", id)
+    .eq("user_id", auth.userId)
+    .is("revoked_at", null);
+  return jsonResponse({ ok: true, id, device: data });
 }
 
 // --- Passkeys (WebAuthn) ---
@@ -1760,12 +1948,16 @@ const KNOWN_PATHS = new Set([
   "devices/register",
   "devices/heartbeat",
   "devices",
+  "devices/rename",
+  "devices/remove",
   "activate",
   "activate/validate",
   "cloud/upload",
   "cloud/list",
   "cloud/download",
   "cloud/file",
+  "cloud/share",
+  "support",
   "cloud/settings-backup",
   "release/latest",
   "app/latest",
@@ -1979,6 +2171,18 @@ async function handleApiRequest(request: Request): Promise<Response> {
         if (error) throw new ApiError(500, "internal_error", "That file could not be deleted.");
         return jsonResponse({ success: true, deleted: { id: file.id, path: file.path } });
       }
+      case "POST devices/rename":
+        return await handleDeviceRename(request, admin, auth);
+      case "DELETE devices":
+      case "POST devices/remove":
+        return await handleDeviceRemove(request, admin, auth, url);
+      case "POST cloud/share":
+      case "GET cloud/share":
+        return await handleCloudShare(request, admin, auth, url);
+      case "POST support":
+        return await handleSupportPost(request, admin, auth);
+      case "GET support":
+        return await handleSupportGet(request, admin, auth);
       default:
         break;
     }
