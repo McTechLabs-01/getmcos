@@ -31,18 +31,21 @@ const usbMaker = {
 
 /**
  * Start a file download without leaving getmcos. The download URLs serve
- * `Content-Disposition: attachment`, so loading one in a hidden iframe makes
- * the browser download the file while this tab stays exactly where it is.
- * (A plain cross-origin link would navigate away; the `download` attribute
- * is ignored cross-origin.)
+ * `Content-Disposition: attachment`, but Google Drive also sends
+ * `Content-Security-Policy: frame-ancestors 'none'`, so a hidden iframe is
+ * blocked and nothing downloads. Opening the URL in a new tab instead makes
+ * the browser download the file (the attachment tab closes itself) while
+ * this tab stays exactly where it is. (The `download` attribute is ignored
+ * cross-origin.)
  */
 function downloadInPlace(url: string) {
-  const frame = document.createElement("iframe");
-  frame.style.display = "none";
-  frame.src = url;
-  document.body.appendChild(frame);
-  // Give the browser plenty of time to start the download before cleanup.
-  window.setTimeout(() => frame.remove(), 60_000);
+  const link = document.createElement("a");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 export const Route = createFileRoute("/download")({
@@ -95,33 +98,42 @@ function DownloadPage() {
   };
   useEffect(() => clearNoticeTimers, []);
 
-  const startDownload = (url: string, fileLabel: string, sizeBytes?: number | null) => {
-    downloadInPlace(url);
-    showNotice(
-      "Download starting",
-      `${fileLabel}${sizeBytes ? ` · ${formatBytes(sizeBytes)}` : ""} — staying right here on getmcos.`,
-    );
-  };
-  // Plain click downloads in place; modified clicks keep normal link behavior.
+  // The anchor itself (target="_blank") starts the download in a new tab so
+  // this page never leaves; the click handler only shows the slide-in panel.
+  // Modified clicks keep normal link behavior without the panel.
   const downloadClick =
-    (url: string, fileLabel: string, sizeBytes?: number | null) =>
+    (fileLabel: string, sizeBytes?: number | null) =>
     (event: MouseEvent<HTMLAnchorElement>) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-      event.preventDefault();
-      startDownload(url, fileLabel, sizeBytes);
+      showNotice(
+        "Download starting",
+        `${fileLabel}${sizeBytes ? ` · ${formatBytes(sizeBytes)}` : ""} — staying right here on getmcos.`,
+      );
     };
+  // The claim flow downloads after an async server call, when popup blockers
+  // would stop a fresh window.open. Reserve the tab during the click (a user
+  // gesture), then point it at the download URL once the claim succeeds.
+  const pendingDownloadTab = useRef<Window | null>(null);
 
   const claimMutation = useMutation({
     mutationFn: (releaseId: string) => claim({ data: { releaseId } }),
     onSuccess: (data) => {
       if (data.downloadUrl) {
-        downloadInPlace(data.downloadUrl);
+        const tab = pendingDownloadTab.current;
+        pendingDownloadTab.current = null;
+        if (tab && !tab.closed) {
+          tab.location.href = data.downloadUrl;
+        } else {
+          downloadInPlace(data.downloadUrl);
+        }
         showNotice(
           "Download starting",
           `McOS ${data.release.version} ISO${data.release.iso_size_bytes ? ` · ${formatBytes(data.release.iso_size_bytes)}` : ""} — your product key is ready below, and you can stay right here on getmcos.`,
           7000,
         );
       } else {
+        pendingDownloadTab.current?.close();
+        pendingDownloadTab.current = null;
         showNotice(
           "Your product key is ready",
           "It is shown below — but no ISO is attached to this release yet, so nothing downloaded.",
@@ -130,6 +142,8 @@ function DownloadPage() {
       }
     },
     onError: (cause) => {
+      pendingDownloadTab.current?.close();
+      pendingDownloadTab.current = null;
       showNotice("Download didn't start", friendlyError(cause), 8000);
       toast.error(friendlyError(cause));
     },
@@ -176,6 +190,9 @@ function DownloadPage() {
                   size="lg"
                   disabled={claimMutation.isPending}
                   onClick={() => {
+                    const tab = window.open("about:blank", "_blank");
+                    if (tab) tab.opener = null;
+                    pendingDownloadTab.current = tab;
                     showNotice(
                       "Preparing your key and download…",
                       "One moment — your personal product key and ISO link are being readied. The download starts by itself.",
@@ -230,7 +247,7 @@ function DownloadPage() {
               {claimed.downloadUrl ? (
                 <div>
                   <Button asChild className="gradient-button" size="lg">
-                    <a href={claimed.downloadUrl} onClick={downloadClick(claimed.downloadUrl, `McOS ${claimed.release.version} ISO`, claimed.release.iso_size_bytes)}>
+                    <a href={claimed.downloadUrl} target="_blank" rel="noopener noreferrer" onClick={downloadClick(`McOS ${claimed.release.version} ISO`, claimed.release.iso_size_bytes)}>
                       <Download className="h-5 w-5" /> Download McOS {claimed.release.version} ISO
                     </a>
                   </Button>
@@ -290,7 +307,7 @@ function DownloadPage() {
               </div>
             </dl>
             <Button asChild className="gradient-button mt-5" size="lg">
-              <a href={usbMaker.setup.url} onClick={downloadClick(usbMaker.setup.url, `McOS USB Maker Setup ${usbMaker.version}`, usbMaker.setup.size)}>
+              <a href={usbMaker.setup.url} target="_blank" rel="noopener noreferrer" onClick={downloadClick(`McOS USB Maker Setup ${usbMaker.version}`, usbMaker.setup.size)}>
                 <Download className="h-5 w-5" /> Download USB Maker Setup
               </a>
             </Button>
@@ -314,7 +331,7 @@ function DownloadPage() {
               </div>
             </dl>
             <Button asChild variant="outline" className="mt-5" size="lg">
-              <a href={usbMaker.portable.url} onClick={downloadClick(usbMaker.portable.url, `McOS USB Maker ${usbMaker.version} (portable)`, usbMaker.portable.size)}>
+              <a href={usbMaker.portable.url} target="_blank" rel="noopener noreferrer" onClick={downloadClick(`McOS USB Maker ${usbMaker.version} (portable)`, usbMaker.portable.size)}>
                 <Download className="h-5 w-5" /> Download portable .exe
               </a>
             </Button>
