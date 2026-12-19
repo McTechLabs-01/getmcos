@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { Camera, LogOut, Trash2, UserRound } from "lucide-react";
+import { Camera, KeyRound, LogOut, Trash2, UserRound } from "lucide-react";
+import { addPasskey, listPasskeys, passkeysSupported, removePasskey, type PasskeyInfo } from "@/lib/passkey-web";
 import { toast } from "sonner";
 import { useAuth } from "@/components/AuthProvider";
 import { PageHeader } from "@/components/PageHeader";
@@ -47,12 +48,38 @@ function SettingsContent() {
   const [confirmSignOutEverywhere, setConfirmSignOutEverywhere] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
+  const [passkeys, setPasskeys] = useState<PasskeyInfo[] | null>(null);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (profile && !nameTouched) setDisplayName(profile.display_name);
   }, [profile, nameTouched]);
+
+  useEffect(() => {
+    let mounted = true;
+    void listPasskeys().then((items) => { if (mounted) setPasskeys(items); }).catch(() => { if (mounted) setPasskeys([]); });
+    return () => { mounted = false; };
+  }, []);
+
+  async function refreshPasskeys() {
+    try { setPasskeys(await listPasskeys()); } catch { setPasskeys([]); }
+  }
+
+  async function submitAddPasskey() {
+    setPasskeyBusy(true);
+    try { await addPasskey(); toast.success("Passkey added. You can sign in with Windows Hello here and in McOS Home."); await refreshPasskeys(); }
+    catch (cause) { toast.error(friendlyError(cause)); }
+    finally { setPasskeyBusy(false); }
+  }
+
+  async function submitRemovePasskey(id: string) {
+    setPasskeyBusy(true);
+    try { await removePasskey(id); toast.success("Passkey removed."); await refreshPasskeys(); }
+    catch (cause) { toast.error(friendlyError(cause)); }
+    finally { setPasskeyBusy(false); }
+  }
 
   useEffect(() => {
     return () => {
@@ -282,6 +309,35 @@ function SettingsContent() {
               {savingPassword ? "Changing…" : "Change password"}
             </Button>
           </form>
+        </section>
+
+        <section className="glass-panel p-6 sm:p-8">
+          <h2 className="text-2xl font-black tracking-tight">Passkeys</h2>
+          <p className="mt-2 leading-7 text-muted-foreground">
+            Sign in with Windows Hello — your face, fingerprint, or PIN — on this website and in McOS Home. A passkey
+            added in one place works in both. Your passkey never leaves your device.
+          </p>
+          {passkeys === null ? (
+            <p className="mt-6 text-muted-foreground">Loading your passkeys…</p>
+          ) : passkeys.length === 0 ? (
+            <p className="mt-6 text-muted-foreground">No passkeys yet.</p>
+          ) : (
+            <ul className="mt-6 space-y-3">
+              {passkeys.map((item) => (
+                <li key={item.id} className="glass-subtle flex flex-wrap items-center justify-between gap-3 p-4">
+                  <span className="inline-flex items-center gap-3 font-semibold"><KeyRound className="h-5 w-5" aria-hidden="true" />{item.name || "Passkey"}{item.created_at ? <span className="text-sm font-normal text-muted-foreground">added {formatDate(item.created_at)}</span> : null}</span>
+                  <Button type="button" variant="outline" disabled={passkeyBusy} onClick={() => void submitRemovePasskey(item.id)}>Remove</Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {passkeysSupported() ? (
+            <Button type="button" className="gradient-button mt-6" disabled={passkeyBusy} onClick={() => void submitAddPasskey()}>
+              <KeyRound className="h-4 w-4" aria-hidden="true" /> {passkeyBusy ? "Waiting for Windows Hello…" : "Add a passkey"}
+            </Button>
+          ) : (
+            <p className="mt-6 text-muted-foreground">This browser does not support passkeys. Try Microsoft Edge or Chrome.</p>
+          )}
         </section>
 
         <section className="glass-panel p-6 sm:p-8">
