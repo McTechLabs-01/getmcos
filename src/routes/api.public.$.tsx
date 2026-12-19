@@ -850,12 +850,12 @@ async function handleApiRequest(request: Request): Promise<Response> {
         // Flat, stable shape: { version, setup_url, sha256, size, notes, app }
         return jsonResponse({
           app: "McOS Home",
-          version: "1.1.0",
+          version: "1.1.1",
           setup_url:
-            "https://drive.usercontent.google.com/download?id=1hifmc_jQXI5aLtFSFlqT9h8q-WuU0bFR&export=download&confirm=t",
-          sha256: "5cb003011c979458ea083f2736c09aeb17df7e2db35547f3d4d62d2a480ab0a4",
-          size: 1509704,
-          notes: "Centered rail, responsive UI, toasts that dismiss, dark/light mode, better Settings, auto updates.",
+            "https://drive.usercontent.google.com/download?id=1ZlpM3OURPuVjvCosT7VIrXvOxQfVMLjN&export=download&confirm=t",
+          sha256: "4d7b2664f597cff42ca5d32ce0dcb78c971520dd5c263737512b2396316cc2b1",
+          size: 1511859,
+          notes: "Sign-in card fixed, rail icons dead-center, light mode everywhere.",
         });
       }
       case "GET release/latest": {
