@@ -27,7 +27,7 @@ import type { Json } from "@/integrations/supabase/types";
 //   POST   auth/passkey/finish         { ticket, credential }
 //   POST   auth/passkey/exchange       { code, code_verifier }
 //   GET    auth/passkeys               (Bearer)
-//   DELETE auth/passkey?id=            (Bearer)
+//   DELETE auth/passkey?id=            (Bearer; auth/passkeys alias too)
 //
 // Field names accept snake_case and camelCase. Errors are always
 // { error: { code, message } }. Auth is a Supabase session access token in
@@ -1667,6 +1667,7 @@ async function handleApiRequest(request: Request): Promise<Response> {
       case "GET auth/passkeys":
         return await handlePasskeysList(request, admin);
       case "DELETE auth/passkey":
+      case "DELETE auth/passkeys":
         return await handlePasskeyDelete(request, admin, url);
       case "POST cloud/settings-backup":
         return await handleSettingsBackupPost(request, admin);
