@@ -18,11 +18,11 @@ import { formatBytes, formatDate, formatDateTime, friendlyError } from "@/lib/fo
 // McOS Home Setup, matching GET /api/public/app/latest (the app's
 // auto-update endpoint). Keep version/url/size/sha256 in sync with it.
 const mcosHome = {
-  version: "1.1.3",
+  version: "1.1.4",
   setup: {
-    url: "https://drive.usercontent.google.com/download?id=1sv43JWSnpSjp1vup-pnZ6_0EOENRvplz&export=download&confirm=t",
-    size: 1610538,
-    sha256: "494b226b71a33231f9a91fedf32d7fef481098c1f91e04df8874f5f211934042",
+    url: "https://drive.usercontent.google.com/download?id=1lXwIrPR5mkB9fbaGVPVlDkqorMbWaUP3&export=download&confirm=t",
+    size: 1658266,
+    sha256: "6baaceceee92734075eda43fbc7126c10489587d5536db774bcb4efae9863282",
   },
 };
 
