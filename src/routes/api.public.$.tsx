@@ -5,6 +5,7 @@ import type { Json } from "@/integrations/supabase/types";
 //
 //   POST   auth/signup             { email, password, display_name? }
 //   POST   auth/login              { email, password }
+//   POST   auth/refresh            { refresh_token }
 //   POST   auth/logout             (Bearer session token)
 //   GET    me                      (Bearer)
 //   POST   devices/register        (Bearer) { fingerprint, device_name, model?, mcos_version? }
@@ -408,6 +409,28 @@ async function handleLogin(request: Request, admin: Admin): Promise<Response> {
     user: { id: data.user.id, email: data.user.email ?? email },
     session: sessionPayload(data.session),
     profile: profile ?? null,
+  });
+}
+
+
+async function handleRefresh(request: Request): Promise<Response> {
+  rateLimit(request, "auth", 30, 10 * 60 * 1000);
+  const body = await parseJsonBody(request);
+  const refreshToken = pickString(body, ["refresh_token", "refreshToken"], {
+    required: true,
+    maxLength: 4096,
+    label: "refresh_token",
+  })!;
+  const supabase = await getAnonClient();
+  const { data, error } = await supabase.auth.refreshSession({
+    refresh_token: refreshToken,
+  });
+  if (error || !data.session) {
+    throw new ApiError(401, "session_expired", "Your session has expired. Sign in again.");
+  }
+  return jsonResponse({
+    user: data.user ? { id: data.user.id, email: data.user.email ?? null } : null,
+    session: sessionPayload(data.session),
   });
 }
 
@@ -841,6 +864,8 @@ async function handleApiRequest(request: Request): Promise<Response> {
     switch (route) {
       case "POST auth/login":
         return await handleLogin(request, admin);
+      case "POST auth/refresh":
+        return await handleRefresh(request);
       case "POST activate/validate":
         return await handleValidateActivation(request, admin, await import("@/lib/keys.server"));
       case "POST activate":
