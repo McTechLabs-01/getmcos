@@ -2013,12 +2013,12 @@ async function handleApiRequest(request: Request): Promise<Response> {
         // Flat, stable shape: { version, setup_url, sha256, size, notes, app }
         return jsonResponse({
           app: "McOS Home",
-          version: "1.2.0",
+          version: "1.2.1",
           setup_url:
-            "https://drive.usercontent.google.com/download?id=1rZ9xOiGKSTSCIh81dyS821gUKUuLgM0Q&export=download&confirm=t",
-          sha256: "129b2813a7c06ac16c36d348c00a20842b7956cdb09170408393346f83ec7b72",
-          size: 1735066,
-          notes: "Cloud drag-and-drop + search + share, Support, device rename/remove, McOS Cloud sync folder, Ctrl+K palette.",
+            "https://drive.usercontent.google.com/download?id=1w4woWUDIPmmjDKFhV-BVnLRgbeGTPxGb&export=download&confirm=t",
+          sha256: "0feb2c551faf132a0c02e0ea2673109fd08bb50ce1685f14b7f57395267b8c64",
+          size: 1762714,
+          notes: "USB Doctor: repair corrupted USB drives, format, speed test, eject, backup/restore.",
         });
       }
       case "GET release/latest": {
