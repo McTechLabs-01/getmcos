@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, KeyRound, Usb, X } from "lucide-react";
+import { Cloud, Download, House, KeyRound, MonitorSmartphone, RefreshCw, Usb, X } from "lucide-react";
 import { toast } from "sonner";
 import { latestReleaseQuery, contentQuery } from "@/lib/queries";
 import { pageHead } from "@/lib/head";
@@ -15,17 +15,14 @@ import { useAuth } from "@/components/AuthProvider";
 import { claimDownload } from "@/lib/platform.functions";
 import { formatBytes, formatDate, formatDateTime, friendlyError } from "@/lib/format";
 
-const usbMaker = {
-  version: "1.7.0",
+// McOS Home Setup, matching GET /api/public/app/latest (the app's
+// auto-update endpoint). Keep version/url/size/sha256 in sync with it.
+const mcosHome = {
+  version: "1.1.3",
   setup: {
-    url: "https://drive.usercontent.google.com/download?id=1OdTuBdBuvwWMVarrzZiqx7hk_9mPi1MK&export=download&confirm=t",
-    size: 1300265,
-    sha256: "345e4f346174c56b6bfb319e26e64849a74da43921a7e36d721202f54c802dc5",
-  },
-  portable: {
-    url: "https://drive.usercontent.google.com/download?id=1qFzZKZWY1xKRjY1btQpWllFfauZ5Luuh&export=download&confirm=t",
-    size: 556986,
-    sha256: "9f3b61885ffe630fe5c9bffcf7f574cd11242622e9f5e29ab790a4cbb5275378",
+    url: "https://drive.usercontent.google.com/download?id=1sv43JWSnpSjp1vup-pnZ6_0EOENRvplz&export=download&confirm=t",
+    size: 1610538,
+    sha256: "494b226b71a33231f9a91fedf32d7fef481098c1f91e04df8874f5f211934042",
   },
 };
 
@@ -274,67 +271,64 @@ function DownloadPage() {
           body="There is no ISO, product key, file size, or checksum to give you yet. An administrator can add the first verified release in the admin area."
         />
       )}
-      <section className="glass-panel mt-10 p-7 sm:p-10" aria-labelledby="usb-maker-heading">
-        <p className="eyebrow">Make a bootable USB</p>
-        <h2 id="usb-maker-heading" className="mt-3 flex items-center gap-3 text-4xl font-black">
-          <Usb className="h-9 w-9" aria-hidden="true" /> McOS USB Maker
+      <section className="glass-panel mt-10 p-7 sm:p-10" aria-labelledby="mcos-home-heading">
+        <p className="eyebrow">Your McOS, all in one place</p>
+        <h2 id="mcos-home-heading" className="mt-3 flex items-center gap-3 text-4xl font-black">
+          <House className="h-9 w-9" aria-hidden="true" /> McOS Home
         </h2>
         <p className="mt-5 text-lg leading-8 text-muted-foreground">
-          Turn a USB stick into a bootable McOS installer — no admin account needed for the normal mode. It now
-          downloads the latest McOS straight from getmcos for you, or pick your own ISO file, then pick your stick
-          and USB Maker does the rest, including McOS Recovery tools for fixing dual-boot.
+          The all-in-one hub for your McOS account, Cloud Files and devices — with USB Maker built right in.
+          Sign in (passkeys supported), see your files and McOS PCs, get notified about new McOS releases, and
+          turn a USB stick into a bootable McOS installer, no admin account needed. McOS Home keeps itself up
+          to date automatically.
         </p>
-        <p className="mt-3 text-muted-foreground">
-          Version {usbMaker.version} · Windows · Download it in your web browser.
+        <ul className="mt-5 grid gap-3 text-muted-foreground sm:grid-cols-2">
+          <li className="flex items-center gap-3"><KeyRound className="h-5 w-5 shrink-0" aria-hidden="true" /> McOS account with passkey sign-in</li>
+          <li className="flex items-center gap-3"><Cloud className="h-5 w-5 shrink-0" aria-hidden="true" /> Cloud Files, upload and download</li>
+          <li className="flex items-center gap-3"><MonitorSmartphone className="h-5 w-5 shrink-0" aria-hidden="true" /> Your McOS devices at a glance</li>
+          <li className="flex items-center gap-3"><Usb className="h-5 w-5 shrink-0" aria-hidden="true" /> USB Maker + McOS Recovery tools inside</li>
+          <li className="flex items-center gap-3"><RefreshCw className="h-5 w-5 shrink-0" aria-hidden="true" /> Auto-updates and new-release notifications</li>
+        </ul>
+        <p className="mt-5 text-muted-foreground">
+          Version {mcosHome.version} · Windows · Download it in your web browser.
         </p>
         <div className="mt-7 grid gap-4 sm:grid-cols-2">
           <div className="glass-subtle p-5">
-            <h3 className="text-xl font-bold">USB Maker Setup</h3>
+            <h3 className="text-xl font-bold">McOS Home Setup</h3>
             <p className="mt-2 text-muted-foreground">
-              Recommended. Installs USB Maker for your user account, with a Start Menu shortcut — still no admin needed.
+              Recommended. Installs McOS Home for your user account, with a Start Menu shortcut — still no admin
+              needed. It updates itself, so this is the last installer you need to download.
             </p>
             <dl className="mt-4 space-y-3">
               <div>
                 <dt className="text-sm text-muted-foreground">File size</dt>
-                <dd className="mt-1 font-bold">{formatBytes(usbMaker.setup.size)}</dd>
+                <dd className="mt-1 font-bold">{formatBytes(mcosHome.setup.size)}</dd>
               </div>
               <div>
                 <dt className="text-sm text-muted-foreground">SHA-256</dt>
-                <dd className="mt-1 break-all font-mono text-sm">{usbMaker.setup.sha256}</dd>
+                <dd className="mt-1 break-all font-mono text-sm">{mcosHome.setup.sha256}</dd>
                 <div className="mt-3">
-                  <CopyButton value={usbMaker.setup.sha256} label="Copy checksum" />
+                  <CopyButton value={mcosHome.setup.sha256} label="Copy checksum" />
                 </div>
               </div>
             </dl>
             <Button asChild className="gradient-button mt-5" size="lg">
-              <a href={usbMaker.setup.url} target="_blank" rel="noopener noreferrer" onClick={downloadClick(`McOS USB Maker Setup ${usbMaker.version}`, usbMaker.setup.size)}>
-                <Download className="h-5 w-5" /> Download USB Maker Setup
+              <a href={mcosHome.setup.url} target="_blank" rel="noopener noreferrer" onClick={downloadClick(`McOS Home Setup ${mcosHome.version}`, mcosHome.setup.size)}>
+                <Download className="h-5 w-5" /> Download McOS Home
               </a>
             </Button>
           </div>
           <div className="glass-subtle p-5">
-            <h3 className="text-xl font-bold">Portable USB Maker</h3>
+            <h3 className="text-xl font-bold">Already have USB Maker?</h3>
             <p className="mt-2 text-muted-foreground">
-              No install — just download and run the single .exe file.
+              You are already covered — USB Maker 1.8 offers the update to McOS Home right inside the app
+              ("McOS Home is here"), one click and you are in the hub. Everything USB Maker could do is in
+              McOS Home, plus your account, cloud and devices.
             </p>
-            <dl className="mt-4 space-y-3">
-              <div>
-                <dt className="text-sm text-muted-foreground">File size</dt>
-                <dd className="mt-1 font-bold">{formatBytes(usbMaker.portable.size)}</dd>
-              </div>
-              <div>
-                <dt className="text-sm text-muted-foreground">SHA-256</dt>
-                <dd className="mt-1 break-all font-mono text-sm">{usbMaker.portable.sha256}</dd>
-                <div className="mt-3">
-                  <CopyButton value={usbMaker.portable.sha256} label="Copy checksum" />
-                </div>
-              </div>
-            </dl>
-            <Button asChild variant="outline" className="mt-5" size="lg">
-              <a href={usbMaker.portable.url} target="_blank" rel="noopener noreferrer" onClick={downloadClick(`McOS USB Maker ${usbMaker.version} (portable)`, usbMaker.portable.size)}>
-                <Download className="h-5 w-5" /> Download portable .exe
-              </a>
-            </Button>
+            <p className="mt-4 text-muted-foreground">
+              On an older USB Maker? Download McOS Home Setup here instead — your downloaded McOS ISO cache is
+              reused, so there is nothing to re-download.
+            </p>
           </div>
         </div>
         <p className="mt-5 text-muted-foreground">
