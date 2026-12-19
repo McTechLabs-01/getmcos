@@ -21,6 +21,13 @@ import type { Json } from "@/integrations/supabase/types";
 //   GET    cloud/settings-backup   (Bearer) ?device_id=
 //   GET    release/latest          (public)
 //   GET    app/latest              (public, McOS Home auto-update)
+//   POST   auth/passkey/login/start    { code_challenge, redirect_port, state? }
+//   POST   auth/passkey/register/start (Bearer)
+//   POST   auth/passkey/options        { ticket }
+//   POST   auth/passkey/finish         { ticket, credential }
+//   POST   auth/passkey/exchange       { code, code_verifier }
+//   GET    auth/passkeys               (Bearer)
+//   DELETE auth/passkey?id=            (Bearer)
 //
 // Field names accept snake_case and camelCase. Errors are always
 // { error: { code, message } }. Auth is a Supabase session access token in
@@ -813,6 +820,759 @@ async function handleSettingsBackupGet(request: Request, admin: Admin, url: URL)
   });
 }
 
+// --- Passkeys (WebAuthn) ---
+//
+// Browser ceremony on https://getmcos.lovable.app/passkey (Windows Hello /
+// platform authenticators); the McOS app drives it through short-lived
+// tickets and a PKCE-bound one-time code delivered to a loopback redirect.
+// Credentials/tickets live in service-role-only tables (RLS on, no public
+// policies). Tickets and codes are stored only as SHA-256 hashes.
+// Verification is manual WebCrypto: attestation "none" (requested) or
+// packed self-attestation, ES256 (-7) and RS256 (-257) credential keys.
+
+const PASSKEY_RP_ID = "getmcos.lovable.app";
+const PASSKEY_ORIGIN = "https://getmcos.lovable.app";
+const PASSKEY_TICKET_TTL_MS = 10 * 60 * 1000;
+const PASSKEY_CODE_TTL_MS = 5 * 60 * 1000;
+
+type PasskeyTicketRow = {
+  id: string;
+  kind: "login" | "register";
+  user_id: string | null;
+  challenge: string;
+  code_challenge: string | null;
+  redirect_port: number | null;
+  state: string | null;
+  code_hash: string | null;
+  expires_at: string;
+  consumed_at: string | null;
+  created_at: string;
+};
+
+type PasskeyCredentialRow = {
+  credential_id: string;
+  user_id: string;
+  public_key: Record<string, unknown>;
+  alg: number;
+  sign_count: number;
+  transports: string | null;
+  created_at: string;
+  last_used_at: string | null;
+};
+
+// passkey_* tables are not in the generated Database types yet.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function passkeyDb(admin: Admin): any {
+  return admin;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(value: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(value) || value.length > 100_000) {
+    throw badRequest("A passkey field is not valid base64url.");
+  }
+  const padded = value.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (value.length % 4)) % 4);
+  let binary: string;
+  try {
+    binary = atob(padded);
+  } catch {
+    throw badRequest("A passkey field is not valid base64url.");
+  }
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function randomBase64Url(byteLength: number): string {
+  return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(byteLength)));
+}
+
+async function sha256Bytes(data: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", data as BufferSource));
+}
+
+async function sha256HexOfText(text: string): Promise<string> {
+  const digest = await sha256Bytes(new TextEncoder().encode(text));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
+  return diff === 0;
+}
+
+function uuidToBytes(uuid: string): Uint8Array {
+  const hex = uuid.replace(/-/g, "");
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 16; i += 1) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes;
+}
+
+function bytesToUuid(bytes: Uint8Array): string | null {
+  if (bytes.length !== 16) return null;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// Minimal CBOR decoder (definite lengths; maps, arrays, byte/text strings,
+// ints, simple values). Enough for attestationObject + COSE keys.
+type CborValue = number | string | boolean | null | Uint8Array | CborValue[] | Map<number | string, CborValue>;
+
+function decodeCbor(bytes: Uint8Array, offset: number): { value: CborValue; next: number } {
+  const fail = (): never => {
+    throw badRequest("The passkey response could not be read.");
+  };
+  if (offset >= bytes.length) fail();
+  const initial = bytes[offset] ?? 0;
+  const major = initial >> 5;
+  const info = initial & 0x1f;
+  let pos = offset + 1;
+  let arg = 0;
+  if (info < 24) {
+    arg = info;
+  } else if (info === 24) {
+    arg = bytes[pos] ?? fail();
+    pos += 1;
+  } else if (info === 25) {
+    arg = ((bytes[pos] ?? fail()) << 8) | (bytes[pos + 1] ?? fail());
+    pos += 2;
+  } else if (info === 26) {
+    arg =
+      ((bytes[pos] ?? fail()) * 0x1000000 +
+        ((bytes[pos + 1] ?? fail()) << 16) +
+        ((bytes[pos + 2] ?? fail()) << 8) +
+        (bytes[pos + 3] ?? fail())) >>>
+      0;
+    pos += 4;
+  } else if (info === 27) {
+    let big = 0n;
+    for (let i = 0; i < 8; i += 1) big = (big << 8n) | BigInt(bytes[pos + i] ?? fail());
+    pos += 8;
+    if (big > BigInt(Number.MAX_SAFE_INTEGER)) fail();
+    arg = Number(big);
+  } else {
+    fail();
+  }
+  switch (major) {
+    case 0:
+      return { value: arg, next: pos };
+    case 1:
+      return { value: -1 - arg, next: pos };
+    case 2: {
+      if (pos + arg > bytes.length) fail();
+      return { value: bytes.slice(pos, pos + arg), next: pos + arg };
+    }
+    case 3: {
+      if (pos + arg > bytes.length) fail();
+      return { value: new TextDecoder().decode(bytes.subarray(pos, pos + arg)), next: pos + arg };
+    }
+    case 4: {
+      const items: CborValue[] = [];
+      for (let i = 0; i < arg; i += 1) {
+        const decoded = decodeCbor(bytes, pos);
+        items.push(decoded.value);
+        pos = decoded.next;
+      }
+      return { value: items, next: pos };
+    }
+    case 5: {
+      const map = new Map<number | string, CborValue>();
+      for (let i = 0; i < arg; i += 1) {
+        const key = decodeCbor(bytes, pos);
+        if (typeof key.value !== "number" && typeof key.value !== "string") fail();
+        const entry = decodeCbor(bytes, key.next);
+        map.set(key.value as number | string, entry.value);
+        pos = entry.next;
+      }
+      return { value: map, next: pos };
+    }
+    case 7: {
+      if (info === 20) return { value: false, next: pos };
+      if (info === 21) return { value: true, next: pos };
+      if (info === 22 || info === 23) return { value: null, next: pos };
+      return fail();
+    }
+    default:
+      return fail();
+  }
+}
+
+function parseClientData(
+  clientDataJSON: Uint8Array,
+  expectedType: "webauthn.create" | "webauthn.get",
+  expectedChallenge: string,
+): void {
+  let parsed: { type?: unknown; challenge?: unknown; origin?: unknown; crossOrigin?: unknown };
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(clientDataJSON)) as typeof parsed;
+  } catch {
+    throw badRequest("The passkey response could not be read.");
+  }
+  if (
+    parsed.type !== expectedType ||
+    typeof parsed.challenge !== "string" ||
+    !timingSafeEqual(parsed.challenge, expectedChallenge) ||
+    parsed.origin !== PASSKEY_ORIGIN ||
+    parsed.crossOrigin === true
+  ) {
+    throw new ApiError(400, "passkey_verification_failed", "That passkey response did not verify.");
+  }
+}
+
+type ParsedAuthData = {
+  flags: number;
+  signCount: number;
+  credentialId?: Uint8Array;
+  coseKey?: Map<number | string, CborValue>;
+};
+
+async function parseAuthData(authData: Uint8Array, expectAttested: boolean): Promise<ParsedAuthData> {
+  if (authData.length < 37) throw badRequest("The passkey response could not be read.");
+  const rpIdHash = authData.subarray(0, 32);
+  const expectedHash = await sha256Bytes(new TextEncoder().encode(PASSKEY_RP_ID));
+  const flags = authData[32] ?? 0;
+  const signCount =
+    ((authData[33] ?? 0) * 0x1000000 +
+      ((authData[34] ?? 0) << 16) +
+      ((authData[35] ?? 0) << 8) +
+      (authData[36] ?? 0)) >>>
+    0;
+  if (!bytesEqual(rpIdHash, expectedHash) || !(flags & 0x01) || !(flags & 0x04)) {
+    // rpIdHash must match; UP (0x01) and UV (0x04) are both required.
+    throw new ApiError(400, "passkey_verification_failed", "That passkey response did not verify.");
+  }
+  const result: ParsedAuthData = { flags, signCount };
+  if (flags & 0x40) {
+    // Attested credential data: aaguid(16) + credIdLen(2) + credId + COSE key.
+    if (authData.length < 55) throw badRequest("The passkey response could not be read.");
+    const credIdLength = ((authData[53] ?? 0) << 8) | (authData[54] ?? 0);
+    const credIdStart = 55;
+    const credIdEnd = credIdStart + credIdLength;
+    if (credIdLength === 0 || credIdEnd > authData.length) {
+      throw badRequest("The passkey response could not be read.");
+    }
+    result.credentialId = authData.slice(credIdStart, credIdEnd);
+    const decoded = decodeCbor(authData, credIdEnd);
+    if (!(decoded.value instanceof Map)) throw badRequest("The passkey response could not be read.");
+    result.coseKey = decoded.value;
+  } else if (expectAttested) {
+    throw new ApiError(400, "passkey_verification_failed", "That passkey response did not verify.");
+  }
+  return result;
+}
+
+function coseKeyToJwk(cose: Map<number | string, CborValue>): { alg: number; jwk: Record<string, unknown> } {
+  const kty = cose.get(1);
+  const alg = cose.get(3);
+  if (kty === 2 && alg === -7) {
+    // EC2 / ES256 / P-256
+    const crv = cose.get(-1);
+    const x = cose.get(-2);
+    const y = cose.get(-3);
+    if (crv !== 1 || !(x instanceof Uint8Array) || !(y instanceof Uint8Array) || x.length !== 32 || y.length !== 32) {
+      throw badRequest("That passkey key type is not supported.");
+    }
+    return { alg: -7, jwk: { kty: "EC", crv: "P-256", x: bytesToBase64Url(x), y: bytesToBase64Url(y) } };
+  }
+  if (kty === 3 && alg === -257) {
+    // RSA / RS256
+    const n = cose.get(-1);
+    const e = cose.get(-2);
+    if (!(n instanceof Uint8Array) || !(e instanceof Uint8Array) || n.length < 128) {
+      throw badRequest("That passkey key type is not supported.");
+    }
+    return { alg: -257, jwk: { kty: "RSA", n: bytesToBase64Url(n), e: bytesToBase64Url(e) } };
+  }
+  throw badRequest("That passkey key type is not supported. Use Windows Hello or a platform passkey.");
+}
+
+function derEcdsaToRaw(der: Uint8Array): Uint8Array {
+  // SEQUENCE { INTEGER r, INTEGER s } -> r||s padded to 32 bytes each.
+  const fail = (): never => {
+    throw new ApiError(400, "passkey_verification_failed", "That passkey signature did not verify.");
+  };
+  if (der.length < 8 || der[0] !== 0x30) fail();
+  let pos = 2;
+  if ((der[1] ?? 0) & 0x80) pos = 2 + ((der[1] ?? 0) & 0x7f);
+  const readInt = (): Uint8Array => {
+    if (der[pos] !== 0x02) fail();
+    const length = der[pos + 1] ?? fail();
+    const start = pos + 2;
+    if (start + length > der.length) fail();
+    let value = der.subarray(start, start + length);
+    while (value.length > 32 && value[0] === 0) value = value.subarray(1);
+    if (value.length > 32) fail();
+    pos = start + length;
+    const padded = new Uint8Array(32);
+    padded.set(value, 32 - value.length);
+    return padded;
+  };
+  const r = readInt();
+  const s = readInt();
+  const raw = new Uint8Array(64);
+  raw.set(r, 0);
+  raw.set(s, 32);
+  return raw;
+}
+
+async function verifyPasskeySignature(
+  alg: number,
+  jwk: Record<string, unknown>,
+  signature: Uint8Array,
+  signedData: Uint8Array,
+): Promise<boolean> {
+  try {
+    if (alg === -7) {
+      const key = await crypto.subtle.importKey(
+        "jwk",
+        jwk as JsonWebKey,
+        { name: "ECDSA", namedCurve: "P-256" },
+        false,
+        ["verify"],
+      );
+      return await crypto.subtle.verify(
+        { name: "ECDSA", hash: "SHA-256" },
+        key,
+        derEcdsaToRaw(signature) as BufferSource,
+        signedData as BufferSource,
+      );
+    }
+    if (alg === -257) {
+      const key = await crypto.subtle.importKey(
+        "jwk",
+        jwk as JsonWebKey,
+        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+        false,
+        ["verify"],
+      );
+      return await crypto.subtle.verify(
+        "RSASSA-PKCS1-v1_5",
+        key,
+        signature as BufferSource,
+        signedData as BufferSource,
+      );
+    }
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    return false;
+  }
+  return false;
+}
+
+async function createPasskeyTicket(
+  admin: Admin,
+  fields: {
+    kind: "login" | "register";
+    userId?: string;
+    codeChallenge?: string;
+    redirectPort?: number;
+    state?: string;
+  },
+): Promise<{ ticket: string; url: string }> {
+  const ticket = randomBase64Url(32);
+  const { error } = await passkeyDb(admin)
+    .from("passkey_tickets")
+    .insert({
+      id: await sha256HexOfText(ticket),
+      kind: fields.kind,
+      user_id: fields.userId ?? null,
+      challenge: randomBase64Url(32),
+      code_challenge: fields.codeChallenge ?? null,
+      redirect_port: fields.redirectPort ?? null,
+      state: fields.state ?? null,
+      expires_at: new Date(Date.now() + PASSKEY_TICKET_TTL_MS).toISOString(),
+    });
+  if (error) throw new ApiError(500, "internal_error", "Passkey sign-in could not be started.");
+  return { ticket, url: `${PASSKEY_ORIGIN}/passkey?ticket=${encodeURIComponent(ticket)}` };
+}
+
+async function loadPasskeyTicket(admin: Admin, ticket: string): Promise<PasskeyTicketRow> {
+  const { data, error } = await passkeyDb(admin)
+    .from("passkey_tickets")
+    .select("*")
+    .eq("id", await sha256HexOfText(ticket))
+    .maybeSingle();
+  if (error) throw new ApiError(500, "internal_error", "Passkey sign-in could not be completed.");
+  if (!data || data.consumed_at || new Date(data.expires_at).getTime() <= Date.now()) {
+    throw new ApiError(400, "invalid_ticket", "That passkey link has expired. Start again from McOS Home.");
+  }
+  return data as PasskeyTicketRow;
+}
+
+async function handlePasskeyLoginStart(request: Request, admin: Admin): Promise<Response> {
+  rateLimit(request, "passkey", 30, 10 * 60 * 1000);
+  const body = await parseJsonBody(request);
+  const codeChallenge = pickString(body, ["code_challenge", "codeChallenge"], {
+    required: true,
+    maxLength: 128,
+    label: "code_challenge",
+  })!;
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(codeChallenge)) throw badRequest("code_challenge is not valid.");
+  const rawPort = body["redirect_port"] ?? body["redirectPort"];
+  if (typeof rawPort !== "number" || !Number.isInteger(rawPort) || rawPort < 1 || rawPort > 65535) {
+    throw badRequest("redirect_port is not valid.");
+  }
+  const state = pickString(body, ["state"], { maxLength: 512 });
+  const created = await createPasskeyTicket(admin, {
+    kind: "login",
+    codeChallenge,
+    redirectPort: rawPort,
+    ...(state ? { state } : {}),
+  });
+  return jsonResponse(created);
+}
+
+async function handlePasskeyRegisterStart(request: Request, admin: Admin): Promise<Response> {
+  rateLimit(request, "passkey", 30, 10 * 60 * 1000);
+  const auth = await requireAuth(request, admin);
+  await parseJsonBody(request, true);
+  const created = await createPasskeyTicket(admin, { kind: "register", userId: auth.userId });
+  return jsonResponse(created);
+}
+
+async function handlePasskeyOptions(request: Request, admin: Admin): Promise<Response> {
+  rateLimit(request, "passkey", 60, 10 * 60 * 1000);
+  const body = await parseJsonBody(request);
+  const ticket = pickString(body, ["ticket"], { required: true, maxLength: 256 })!;
+  const row = await loadPasskeyTicket(admin, ticket);
+  if (row.kind === "login") {
+    return jsonResponse({
+      kind: "login",
+      options: {
+        challenge: row.challenge,
+        rpId: PASSKEY_RP_ID,
+        allowCredentials: [],
+        userVerification: "required",
+        timeout: 120_000,
+      },
+    });
+  }
+  const { data: profile } = await admin
+    .from("profiles")
+    .select(PROFILE_COLUMNS)
+    .eq("id", row.user_id ?? "")
+    .maybeSingle();
+  if (!profile || profile.disabled_at) {
+    throw new ApiError(403, "account_disabled", "This account is disabled. Please contact Support.");
+  }
+  const { data: existing } = await passkeyDb(admin)
+    .from("passkey_credentials")
+    .select("credential_id,transports")
+    .eq("user_id", row.user_id);
+  return jsonResponse({
+    kind: "register",
+    options: {
+      challenge: row.challenge,
+      rp: { id: PASSKEY_RP_ID, name: "McOS" },
+      user: {
+        id: bytesToBase64Url(uuidToBytes(profile.id)),
+        name: profile.email,
+        displayName: profile.display_name || profile.email,
+      },
+      pubKeyCredParams: [
+        { type: "public-key", alg: -7 },
+        { type: "public-key", alg: -257 },
+      ],
+      authenticatorSelection: {
+        residentKey: "required",
+        requireResidentKey: true,
+        userVerification: "required",
+      },
+      attestation: "none",
+      timeout: 120_000,
+      excludeCredentials: ((existing ?? []) as { credential_id: string; transports: string | null }[]).map(
+        (credential) => ({
+          id: credential.credential_id,
+          type: "public-key",
+          ...(credential.transports ? { transports: credential.transports.split(",") } : {}),
+        }),
+      ),
+    },
+  });
+}
+
+function pickCredentialField(credential: Body, response: Body, name: string): string {
+  const value = response[name] ?? credential[name];
+  if (typeof value !== "string" || !value) throw badRequest(`credential response ${name} is required.`);
+  return value;
+}
+
+async function claimPasskeyTicket(
+  admin: Admin,
+  row: PasskeyTicketRow,
+  extra: Record<string, unknown> = {},
+): Promise<void> {
+  const { data, error } = await passkeyDb(admin)
+    .from("passkey_tickets")
+    .update({ consumed_at: new Date().toISOString(), ...extra })
+    .eq("id", row.id)
+    .is("consumed_at", null)
+    .select("id");
+  if (error) throw new ApiError(500, "internal_error", "Passkey sign-in could not be completed.");
+  if (!data || data.length === 0) {
+    throw new ApiError(400, "invalid_ticket", "That passkey link has already been used. Start again from McOS Home.");
+  }
+}
+
+async function handlePasskeyFinish(request: Request, admin: Admin): Promise<Response> {
+  rateLimit(request, "passkey", 30, 10 * 60 * 1000);
+  const body = await parseJsonBody(request);
+  const ticket = pickString(body, ["ticket"], { required: true, maxLength: 256 })!;
+  const credential = body["credential"];
+  if (!credential || typeof credential !== "object" || Array.isArray(credential)) {
+    throw badRequest("credential is required.");
+  }
+  const credentialBody = credential as Body;
+  const response = credentialBody["response"];
+  if (!response || typeof response !== "object" || Array.isArray(response)) {
+    throw badRequest("credential response is required.");
+  }
+  const responseBody = response as Body;
+  const credentialId = pickString(credentialBody, ["id"], { required: true, maxLength: 1024 })!;
+  base64UrlToBytes(credentialId); // validate encoding
+  const clientDataJSON = base64UrlToBytes(pickCredentialField(credentialBody, responseBody, "clientDataJSON"));
+  const row = await loadPasskeyTicket(admin, ticket);
+
+  if (row.kind === "register") {
+    if (!row.user_id) throw new ApiError(400, "invalid_ticket", "That passkey link is not valid.");
+    parseClientData(clientDataJSON, "webauthn.create", row.challenge);
+    const attestationObject = base64UrlToBytes(
+      pickCredentialField(credentialBody, responseBody, "attestationObject"),
+    );
+    const decoded = decodeCbor(attestationObject, 0);
+    if (!(decoded.value instanceof Map)) throw badRequest("The passkey response could not be read.");
+    const fmt = decoded.value.get("fmt");
+    const authData = decoded.value.get("authData");
+    const attStmt = decoded.value.get("attStmt");
+    if (!(authData instanceof Uint8Array)) throw badRequest("The passkey response could not be read.");
+    const parsed = await parseAuthData(authData, true);
+    if (!parsed.credentialId || !parsed.coseKey) {
+      throw new ApiError(400, "passkey_verification_failed", "That passkey response did not verify.");
+    }
+    if (bytesToBase64Url(parsed.credentialId) !== credentialId) {
+      throw new ApiError(400, "passkey_verification_failed", "That passkey response did not verify.");
+    }
+    const { alg, jwk } = coseKeyToJwk(parsed.coseKey);
+    if (fmt === "packed") {
+      // Self-attestation only (no x5c): signature by the credential key over
+      // authData || SHA256(clientDataJSON). We request attestation "none",
+      // so certificate attestation should never arrive.
+      if (!(attStmt instanceof Map) || attStmt.get("x5c") !== undefined) {
+        throw new ApiError(400, "passkey_verification_failed", "That attestation type is not supported.");
+      }
+      const sig = attStmt.get("sig");
+      if (!(sig instanceof Uint8Array)) {
+        throw new ApiError(400, "passkey_verification_failed", "That passkey response did not verify.");
+      }
+      const clientDataHash = await sha256Bytes(clientDataJSON);
+      const signed = new Uint8Array(authData.length + clientDataHash.length);
+      signed.set(authData, 0);
+      signed.set(clientDataHash, authData.length);
+      if (!(await verifyPasskeySignature(alg, jwk, sig, signed))) {
+        throw new ApiError(400, "passkey_verification_failed", "That passkey response did not verify.");
+      }
+    } else if (fmt !== "none") {
+      throw new ApiError(400, "passkey_verification_failed", "That attestation type is not supported.");
+    }
+    const transportsRaw = credentialBody["transports"];
+    const transports = Array.isArray(transportsRaw)
+      ? transportsRaw.filter((value): value is string => typeof value === "string").slice(0, 8).join(",") || null
+      : null;
+    await claimPasskeyTicket(admin, row);
+    const { error } = await passkeyDb(admin).from("passkey_credentials").insert({
+      credential_id: credentialId,
+      user_id: row.user_id,
+      public_key: jwk,
+      alg,
+      sign_count: parsed.signCount,
+      transports,
+    });
+    if (error) {
+      if (/duplicate|unique/i.test(error.message ?? "")) {
+        throw new ApiError(409, "passkey_exists", "That passkey is already added to an account.");
+      }
+      throw new ApiError(500, "internal_error", "That passkey could not be saved.");
+    }
+    return jsonResponse({ success: true });
+  }
+
+  // Login assertion.
+  parseClientData(clientDataJSON, "webauthn.get", row.challenge);
+  const authenticatorData = base64UrlToBytes(
+    pickCredentialField(credentialBody, responseBody, "authenticatorData"),
+  );
+  const signature = base64UrlToBytes(pickCredentialField(credentialBody, responseBody, "signature"));
+  const parsed = await parseAuthData(authenticatorData, false);
+  const { data: stored, error: storedError } = await passkeyDb(admin)
+    .from("passkey_credentials")
+    .select("*")
+    .eq("credential_id", credentialId)
+    .maybeSingle();
+  if (storedError) throw new ApiError(500, "internal_error", "Passkey sign-in could not be completed.");
+  if (!stored) {
+    throw new ApiError(401, "passkey_not_recognized", "That passkey is not added to a McOS account yet.");
+  }
+  const credentialRow = stored as PasskeyCredentialRow;
+  const userHandleRaw = responseBody["userHandle"];
+  if (typeof userHandleRaw === "string" && userHandleRaw) {
+    const handleUuid = bytesToUuid(base64UrlToBytes(userHandleRaw));
+    if (!handleUuid || handleUuid.toLowerCase() !== credentialRow.user_id.toLowerCase()) {
+      throw new ApiError(400, "passkey_verification_failed", "That passkey response did not verify.");
+    }
+  }
+  const clientDataHash = await sha256Bytes(clientDataJSON);
+  const signed = new Uint8Array(authenticatorData.length + clientDataHash.length);
+  signed.set(authenticatorData, 0);
+  signed.set(clientDataHash, authenticatorData.length);
+  if (!(await verifyPasskeySignature(credentialRow.alg, credentialRow.public_key, signature, signed))) {
+    throw new ApiError(400, "passkey_verification_failed", "That passkey signature did not verify.");
+  }
+  const storedCount = Number(credentialRow.sign_count ?? 0);
+  if (storedCount > 0 && parsed.signCount > 0 && parsed.signCount <= storedCount) {
+    throw new ApiError(400, "passkey_verification_failed", "That passkey response did not verify.");
+  }
+  const code = randomBase64Url(32);
+  await claimPasskeyTicket(admin, row, {
+    user_id: credentialRow.user_id,
+    code_hash: await sha256HexOfText(code),
+    expires_at: new Date(Date.now() + PASSKEY_CODE_TTL_MS).toISOString(),
+  });
+  await passkeyDb(admin)
+    .from("passkey_credentials")
+    .update({ sign_count: parsed.signCount, last_used_at: new Date().toISOString() })
+    .eq("credential_id", credentialId);
+  const redirect = new URL(`http://127.0.0.1:${row.redirect_port ?? 0}/callback`);
+  redirect.searchParams.set("code", code);
+  if (row.state) redirect.searchParams.set("state", row.state);
+  return jsonResponse({ redirect_url: redirect.toString() });
+}
+
+async function handlePasskeyExchange(request: Request, admin: Admin): Promise<Response> {
+  rateLimit(request, "passkey", 30, 10 * 60 * 1000);
+  const body = await parseJsonBody(request);
+  const code = pickString(body, ["code"], { required: true, maxLength: 256 })!;
+  const codeVerifier = pickString(body, ["code_verifier", "codeVerifier"], {
+    required: true,
+    maxLength: 256,
+    label: "code_verifier",
+  })!;
+  const codeHash = await sha256HexOfText(code);
+  const { data, error } = await passkeyDb(admin)
+    .from("passkey_tickets")
+    .select("*")
+    .eq("code_hash", codeHash)
+    .eq("kind", "login")
+    .maybeSingle();
+  if (error) throw new ApiError(500, "internal_error", "Passkey sign-in could not be completed.");
+  const invalid = new ApiError(401, "invalid_code", "That sign-in code is not valid or has expired.");
+  if (!data) throw invalid;
+  const row = data as PasskeyTicketRow;
+  if (!row.user_id || !row.code_challenge || new Date(row.expires_at).getTime() <= Date.now()) {
+    throw invalid;
+  }
+  const computedChallenge = bytesToBase64Url(
+    await sha256Bytes(new TextEncoder().encode(codeVerifier)),
+  );
+  if (!timingSafeEqual(computedChallenge, row.code_challenge)) throw invalid;
+  // Single-use: atomically clear the code before issuing a session.
+  const { data: claimed, error: claimError } = await passkeyDb(admin)
+    .from("passkey_tickets")
+    .update({ code_hash: null })
+    .eq("id", row.id)
+    .eq("code_hash", codeHash)
+    .select("id");
+  if (claimError) throw new ApiError(500, "internal_error", "Passkey sign-in could not be completed.");
+  if (!claimed || claimed.length === 0) throw invalid;
+
+  const { data: profile } = await admin
+    .from("profiles")
+    .select(PROFILE_COLUMNS)
+    .eq("id", row.user_id)
+    .maybeSingle();
+  if (!profile) throw new ApiError(401, "unauthorized", "Your account profile could not be loaded.");
+  if (profile.disabled_at) {
+    throw new ApiError(403, "account_disabled", "This account is disabled. Please contact Support.");
+  }
+  // Mint a real Supabase session server-side: admin magic-link token hash,
+  // exchanged immediately via verifyOtp. The link itself never leaves here.
+  const { data: linkData, error: linkError } = await admin.auth.admin.generateLink({
+    type: "magiclink",
+    email: profile.email,
+  });
+  const tokenHash = linkData?.properties?.hashed_token;
+  if (linkError || !tokenHash) {
+    throw new ApiError(500, "internal_error", "Passkey sign-in could not be completed.");
+  }
+  const supabase = await getAnonClient();
+  const { data: verified, error: verifyError } = await supabase.auth.verifyOtp({
+    token_hash: tokenHash,
+    type: "magiclink",
+  });
+  if (verifyError || !verified.user || !verified.session) {
+    throw new ApiError(500, "internal_error", "Passkey sign-in could not be completed.");
+  }
+  if (verified.user.id !== row.user_id) {
+    throw new ApiError(500, "internal_error", "Passkey sign-in could not be completed.");
+  }
+  return jsonResponse({
+    user: { id: verified.user.id, email: verified.user.email ?? profile.email },
+    session: sessionPayload(verified.session),
+    profile,
+  });
+}
+
+async function handlePasskeysList(request: Request, admin: Admin): Promise<Response> {
+  rateLimit(request, "passkey", 60, 10 * 60 * 1000);
+  const auth = await requireAuth(request, admin);
+  const { data, error } = await passkeyDb(admin)
+    .from("passkey_credentials")
+    .select("credential_id,created_at,last_used_at")
+    .eq("user_id", auth.userId)
+    .order("created_at", { ascending: true });
+  if (error) throw new ApiError(500, "internal_error", "Your passkeys could not be loaded.");
+  return jsonResponse({
+    passkeys: ((data ?? []) as { credential_id: string; created_at: string; last_used_at: string | null }[]).map(
+      (credential) => ({
+        id: credential.credential_id,
+        created_at: credential.created_at,
+        last_used_at: credential.last_used_at,
+      }),
+    ),
+  });
+}
+
+async function handlePasskeyDelete(request: Request, admin: Admin, url: URL): Promise<Response> {
+  rateLimit(request, "passkey", 60, 10 * 60 * 1000);
+  const auth = await requireAuth(request, admin);
+  const id = url.searchParams.get("id")?.trim();
+  if (!id || id.length > 1024) throw badRequest("A passkey id is required.");
+  const { data, error } = await passkeyDb(admin)
+    .from("passkey_credentials")
+    .delete()
+    .eq("credential_id", id)
+    .eq("user_id", auth.userId)
+    .select("credential_id");
+  if (error) throw new ApiError(500, "internal_error", "That passkey could not be removed.");
+  if (!data || data.length === 0) throw new ApiError(404, "passkey_not_found", "That passkey was not found.");
+  return jsonResponse({ success: true });
+}
+
 const KNOWN_PATHS = new Set([
   "auth/signup",
   "auth/login",
@@ -830,6 +1590,13 @@ const KNOWN_PATHS = new Set([
   "cloud/settings-backup",
   "release/latest",
   "app/latest",
+  "auth/passkey/login/start",
+  "auth/passkey/register/start",
+  "auth/passkey/options",
+  "auth/passkey/finish",
+  "auth/passkey/exchange",
+  "auth/passkeys",
+  "auth/passkey",
 ]);
 
 async function handleApiRequest(request: Request): Promise<Response> {
@@ -887,6 +1654,20 @@ async function handleApiRequest(request: Request): Promise<Response> {
         return await handleActivate(request, admin, await import("@/lib/keys.server"));
       case "POST cloud/upload":
         return await handleCloudUpload(request, admin, await import("@/lib/keys.server"));
+      case "POST auth/passkey/login/start":
+        return await handlePasskeyLoginStart(request, admin);
+      case "POST auth/passkey/register/start":
+        return await handlePasskeyRegisterStart(request, admin);
+      case "POST auth/passkey/options":
+        return await handlePasskeyOptions(request, admin);
+      case "POST auth/passkey/finish":
+        return await handlePasskeyFinish(request, admin);
+      case "POST auth/passkey/exchange":
+        return await handlePasskeyExchange(request, admin);
+      case "GET auth/passkeys":
+        return await handlePasskeysList(request, admin);
+      case "DELETE auth/passkey":
+        return await handlePasskeyDelete(request, admin, url);
       case "POST cloud/settings-backup":
         return await handleSettingsBackupPost(request, admin);
       case "GET cloud/settings-backup":

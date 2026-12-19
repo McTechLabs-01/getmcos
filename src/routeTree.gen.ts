@@ -18,6 +18,7 @@ import { Route as DownloadRouteImport } from './routes/download'
 import { Route as FeaturesRouteImport } from './routes/features'
 import { Route as FilesRouteImport } from './routes/files'
 import { Route as KeysRouteImport } from './routes/keys'
+import { Route as PasskeyRouteImport } from './routes/passkey'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SecurityRouteImport } from './routes/security'
@@ -71,6 +72,11 @@ const FilesRoute = FilesRouteImport.update({
 const KeysRoute = KeysRouteImport.update({
   id: '/keys',
   path: '/keys',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PasskeyRoute = PasskeyRouteImport.update({
+  id: '/passkey',
+  path: '/passkey',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PrivacyRoute = PrivacyRouteImport.update({
@@ -129,6 +135,7 @@ export interface FileRoutesByFullPath {
   '/features': typeof FeaturesRoute
   '/files': typeof FilesRoute
   '/keys': typeof KeysRoute
+  '/passkey': typeof PasskeyRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/security': typeof SecurityRoute
@@ -149,6 +156,7 @@ export interface FileRoutesByTo {
   '/features': typeof FeaturesRoute
   '/files': typeof FilesRoute
   '/keys': typeof KeysRoute
+  '/passkey': typeof PasskeyRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/security': typeof SecurityRoute
@@ -170,6 +178,7 @@ export interface FileRoutesById {
   '/features': typeof FeaturesRoute
   '/files': typeof FilesRoute
   '/keys': typeof KeysRoute
+  '/passkey': typeof PasskeyRoute
   '/privacy': typeof PrivacyRoute
   '/reset-password': typeof ResetPasswordRoute
   '/security': typeof SecurityRoute
@@ -192,6 +201,7 @@ export interface FileRouteTypes {
     | '/features'
     | '/files'
     | '/keys'
+    | '/passkey'
     | '/privacy'
     | '/reset-password'
     | '/security'
@@ -212,6 +222,7 @@ export interface FileRouteTypes {
     | '/features'
     | '/files'
     | '/keys'
+    | '/passkey'
     | '/privacy'
     | '/reset-password'
     | '/security'
@@ -232,6 +243,7 @@ export interface FileRouteTypes {
     | '/features'
     | '/files'
     | '/keys'
+    | '/passkey'
     | '/privacy'
     | '/reset-password'
     | '/security'
@@ -253,6 +265,7 @@ export interface RootRouteChildren {
   FeaturesRoute: typeof FeaturesRoute
   FilesRoute: typeof FilesRoute
   KeysRoute: typeof KeysRoute
+  PasskeyRoute: typeof PasskeyRoute
   PrivacyRoute: typeof PrivacyRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SecurityRoute: typeof SecurityRoute
@@ -327,6 +340,13 @@ declare module '@tanstack/react-router' {
       path: '/keys'
       fullPath: '/keys'
       preLoaderRoute: typeof KeysRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/passkey': {
+      id: '/passkey'
+      path: '/passkey'
+      fullPath: '/passkey'
+      preLoaderRoute: typeof PasskeyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/privacy': {
@@ -405,6 +425,7 @@ const rootRouteChildren: RootRouteChildren = {
   FeaturesRoute: FeaturesRoute,
   FilesRoute: FilesRoute,
   KeysRoute: KeysRoute,
+  PasskeyRoute: PasskeyRoute,
   PrivacyRoute: PrivacyRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SecurityRoute: SecurityRoute,
