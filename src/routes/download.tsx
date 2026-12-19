@@ -15,16 +15,16 @@ import { claimDownload } from "@/lib/platform.functions";
 import { formatBytes, formatDate, formatDateTime, friendlyError } from "@/lib/format";
 
 const usbMaker = {
-  version: "1.6.0",
+  version: "1.7.0",
   setup: {
-    url: "https://drive.usercontent.google.com/download?id=1BcPaAa_HlX0uPwUHrcePfpFYgE0tNg-J&export=download&confirm=t",
-    size: 1297705,
-    sha256: "de647abfccf597148da8e1a848a200cdfab6f134dbcddd7073f10cf110983705",
+    url: "https://drive.usercontent.google.com/download?id=1OdTuBdBuvwWMVarrzZiqx7hk_9mPi1MK&export=download&confirm=t",
+    size: 1300265,
+    sha256: "345e4f346174c56b6bfb319e26e64849a74da43921a7e36d721202f54c802dc5",
   },
   portable: {
-    url: "https://drive.usercontent.google.com/download?id=1cmhnw8cmMKjNSUw9mOTxOlGmp0u5263b&export=download&confirm=t",
-    size: 554267,
-    sha256: "9254a5871037ffe042dcc226589bf03cea8594773d385a754d992cbb65d0bd43",
+    url: "https://drive.usercontent.google.com/download?id=1qFzZKZWY1xKRjY1btQpWllFfauZ5Luuh&export=download&confirm=t",
+    size: 556986,
+    sha256: "9f3b61885ffe630fe5c9bffcf7f574cd11242622e9f5e29ab790a4cbb5275378",
   },
 };
 
@@ -175,8 +175,9 @@ function DownloadPage() {
           <Usb className="h-9 w-9" aria-hidden="true" /> McOS USB Maker
         </h2>
         <p className="mt-5 text-lg leading-8 text-muted-foreground">
-          Turn a USB stick into a bootable McOS installer — no admin account needed for the normal mode. Pick the
-          McOS ISO, pick your stick, and USB Maker does the rest, including McOS Recovery tools for fixing dual-boot.
+          Turn a USB stick into a bootable McOS installer — no admin account needed for the normal mode. It now
+          downloads the latest McOS straight from getmcos for you, or pick your own ISO file, then pick your stick
+          and USB Maker does the rest, including McOS Recovery tools for fixing dual-boot.
         </p>
         <p className="mt-3 text-muted-foreground">
           Version {usbMaker.version} · Windows · Download it in your web browser.
