@@ -920,7 +920,27 @@ async function handleSupportPost(
   if (error || !data) {
     throw new ApiError(500, "internal_error", "Your support message could not be saved.");
   }
-  return jsonResponse({ ok: true, id: data.id, status: data.status, created_at: data.created_at });
+  // Email Jack + mciscool; never let notification failure fail the request.
+  const { notifySupportRequest, recordNotificationStatus } = await import(
+    "@/lib/support-notify.server"
+  );
+  const notification = await notifySupportRequest({
+    source: "McOS Home",
+    name,
+    email,
+    subject,
+    message,
+    diagnostics,
+    id: data.id,
+  });
+  await recordNotificationStatus(admin, data.id, notification);
+  return jsonResponse({
+    ok: true,
+    id: data.id,
+    status: data.status,
+    created_at: data.created_at,
+    notification,
+  });
 }
 
 async function handleSupportGet(

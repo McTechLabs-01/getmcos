@@ -11,9 +11,25 @@ const supportSchema = z.object({
 export const submitSupportMessage = createServerFn({ method: "POST" })
   .inputValidator((input) => supportSchema.parse(input))
   .handler(async ({ data }) => {
-    if (data.website) return { success: true };
+    if (data.website) return { success: true, notification: "skipped_honeypot" };
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { error } = await supabaseAdmin.from("support_messages").insert({ name: data.name, email: data.email, message: data.message });
+    const { data: row, error } = await supabaseAdmin
+      .from("support_messages")
+      .insert({ name: data.name, email: data.email, message: data.message })
+      .select("id")
+      .single();
     if (error) throw new Error("Your message could not be saved. Please try again.");
-    return { success: true };
+    // Email Jack + mciscool; never let notification failure fail the request.
+    const { notifySupportRequest, recordNotificationStatus } = await import(
+      "@/lib/support-notify.server"
+    );
+    const notification = await notifySupportRequest({
+      source: "website",
+      name: data.name,
+      email: data.email,
+      message: data.message,
+      id: row?.id,
+    });
+    await recordNotificationStatus(supabaseAdmin, row?.id, notification);
+    return { success: true, notification };
   });
