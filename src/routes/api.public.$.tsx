@@ -20,6 +20,7 @@ import type { Json } from "@/integrations/supabase/types";
 //   POST   cloud/settings-backup   (Bearer) { device_id | fingerprint, settings }
 //   GET    cloud/settings-backup   (Bearer) ?device_id=
 //   GET    release/latest          (public)
+//   GET    app/latest              (public, McOS Home auto-update)
 //
 // Field names accept snake_case and camelCase. Errors are always
 // { error: { code, message } }. Auth is a Supabase session access token in
@@ -828,6 +829,7 @@ const KNOWN_PATHS = new Set([
   "cloud/file",
   "cloud/settings-backup",
   "release/latest",
+  "app/latest",
 ]);
 
 async function handleApiRequest(request: Request): Promise<Response> {
@@ -843,6 +845,19 @@ async function handleApiRequest(request: Request): Promise<Response> {
     switch (route) {
       case "POST auth/signup":
         return await handleSignup(request);
+      case "GET app/latest": {
+        // McOS Home auto-update + USB Maker -> McOS Home transition.
+        // Flat, stable shape: { version, setup_url, sha256, size, notes, app }
+        return jsonResponse({
+          app: "McOS Home",
+          version: "1.1.0",
+          setup_url:
+            "https://drive.usercontent.google.com/download?id=1hifmc_jQXI5aLtFSFlqT9h8q-WuU0bFR&export=download&confirm=t",
+          sha256: "5cb003011c979458ea083f2736c09aeb17df7e2db35547f3d4d62d2a480ab0a4",
+          size: 1509704,
+          notes: "Centered rail, responsive UI, toasts that dismiss, dark/light mode, better Settings, auto updates.",
+        });
+      }
       case "GET release/latest": {
         const admin = await getAdmin();
         const { data: release, error } = await admin
