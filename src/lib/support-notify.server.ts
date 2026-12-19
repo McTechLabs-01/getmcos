@@ -47,8 +47,8 @@ function recipients(): string[] {
 
 /**
  * Send the notification email. Returns a short status string suitable for
- * storing on the support row: "sent", "skipped_no_provider", or
- * "failed:<reason>".
+ * storing on the support row: "sent", "partial:sent=...;failed=...",
+ * "skipped_no_provider", or "failed:<reason>".
  */
 export async function notifySupportRequest(note: SupportNotification): Promise<string> {
   const apiKey = process.env["RESEND_API_KEY"]?.trim();
@@ -94,32 +94,43 @@ export async function notifySupportRequest(note: SupportNotification): Promise<s
     `<p><a href="${ADMIN_URL}">Read and answer it in the Admin panel</a>. Replying to this email goes to the requester.</p>`,
   ].join("\n");
 
-  try {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from,
-        to: recipients(),
-        reply_to: note.email,
-        subject: subjectLine,
-        text,
-        html,
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) {
-      const detail = (await response.text().catch(() => "")).slice(0, 200);
-      return `failed:resend_${response.status}${detail ? `:${detail}` : ""}`.slice(0, 500);
+  // Send to each recipient separately: Resend's test sender rejects the
+  // whole request if ANY recipient is not the account owner, so one combined
+  // send would lose Jack's copy whenever another recipient is rejected.
+  const sent: string[] = [];
+  const failed: string[] = [];
+  for (const to of recipients()) {
+    try {
+      const response = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from,
+          to: [to],
+          reply_to: note.email,
+          subject: subjectLine,
+          text,
+          html,
+        }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) {
+        const detail = (await response.text().catch(() => "")).slice(0, 150);
+        failed.push(`${to}:resend_${response.status}${detail ? `:${detail}` : ""}`);
+      } else {
+        sent.push(to);
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "unknown";
+      failed.push(`${to}:${reason}`);
     }
-    return "sent";
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : "unknown";
-    return `failed:${reason}`.slice(0, 500);
   }
+  if (failed.length === 0) return "sent";
+  if (sent.length === 0) return `failed:${failed.join("; ")}`.slice(0, 500);
+  return `partial:sent=${sent.join(",")};failed=${failed.join("; ")}`.slice(0, 500);
 }
 
 /**
