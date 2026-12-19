@@ -1620,9 +1620,9 @@ async function handleApiRequest(request: Request): Promise<Response> {
           version: "1.1.3",
           setup_url:
             "https://drive.usercontent.google.com/download?id=1sv43JWSnpSjp1vup-pnZ6_0EOENRvplz&export=download&confirm=t",
-          sha256: "f5b37e7ed8a5e6e09a6899a9db216c243fedfe5aaea7dde80d25f80d63d3decb",
+          sha256: "494b226b71a33231f9a91fedf32d7fef481098c1f91e04df8874f5f211934042",
           size: 1610538,
-          notes: "Sidebar icons in the vertical middle; USB Maker and Settings stay at the bottom.",
+          notes: "Sidebar icons in the vertical middle; passkey sign-in fixed.",
         });
       }
       case "GET release/latest": {
