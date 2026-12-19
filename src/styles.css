@@ -184,13 +184,38 @@
   }
   .sidebar-nav { scrollbar-width: none; -ms-overflow-style: none; }
   .sidebar-nav::-webkit-scrollbar { display: none; width: 0; height: 0; }
-  .sidebar-label { opacity: 0; transform: translateX(-8px); transition: opacity .18s ease, transform .25s ease; white-space: nowrap; }
-  .sidebar-shell:hover .sidebar-label, .sidebar-shell:focus-within .sidebar-label, .sidebar-drawer .sidebar-label { opacity: 1; transform: translateX(0); transition-delay: .08s; }
-  .nav-item { position: relative; display: flex; height: 3.25rem; align-items: center; gap: .9rem; border-radius: 15px; padding: .35rem; color: var(--muted-foreground); font-weight: 650; transition: color .2s, background .2s, transform .2s; }
-  .nav-item:hover { color: var(--foreground); background: var(--glass-soft); transform: translateX(2px); }
-  .nav-icon { display: flex; height: 2.75rem; width: 2.75rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 13px; transition: background .25s, color .25s, transform .25s; }
-  .nav-item[data-active="true"] { color: var(--foreground); }
-  .nav-item[data-active="true"] .nav-icon { background: var(--mcos-gradient); color: var(--primary-foreground); box-shadow: 0 8px 24px oklch(0.6 0.2 302 / 20%); }
+  /* Slim icon rail: soft grey circle for hover/active, tooltip slides out,
+     icon lifts/scales with a little per-icon motion. No layout shift. */
+  .rail-btn { position: relative; display: flex; height: 3rem; width: 3rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; color: var(--muted-foreground); transition: color .2s ease; }
+  .rail-circle { position: absolute; inset: 0; border-radius: 999px; background: var(--muted); opacity: 0; transform: scale(.72); transition: opacity .22s ease, transform .28s cubic-bezier(.2,.8,.2,1); }
+  .rail-btn:hover, .rail-btn:focus-visible { color: var(--foreground); }
+  .rail-btn:hover .rail-circle, .rail-btn:focus-visible .rail-circle { opacity: .65; transform: scale(1); }
+  .rail-btn[data-active="true"] { color: var(--foreground); }
+  .rail-btn[data-active="true"] .rail-circle { opacity: 1; transform: scale(1); }
+  .rail-btn:active .rail-circle { transform: scale(.92); }
+  .rail-icon { position: relative; transition: transform .28s cubic-bezier(.2,.8,.2,1); will-change: transform; }
+  .rail-btn:hover .rail-icon, .rail-btn:focus-visible .rail-icon { transform: translateY(-1.5px) scale(1.13); }
+  .rail-motion-download:hover .rail-icon { animation: rail-download-bob .55s cubic-bezier(.2,.8,.2,1); }
+  .rail-motion-cloud:hover .rail-icon { transform: translateY(-2.5px) scale(1.13); }
+  .rail-motion-sparkle:hover .rail-icon { transform: translateY(-1.5px) scale(1.16) rotate(10deg); }
+  .rail-motion-key:hover .rail-icon { transform: translateY(-1.5px) scale(1.13) rotate(-14deg); }
+  .rail-motion-badge:hover .rail-icon { transform: translateY(-1.5px) scale(1.1) rotate(-3deg); }
+  .rail-motion-menu:hover .rail-icon { transform: scale(1.13); }
+  .rail-divider { height: 1px; width: 1.75rem; margin-block: .45rem; background: var(--border); }
+  .rail-tip {
+    position: absolute; left: calc(100% + .8rem); top: 50%; z-index: 50; pointer-events: none; white-space: nowrap;
+    border: 1px solid var(--border); border-radius: 999px; background: var(--popover); color: var(--popover-foreground);
+    box-shadow: var(--shadow-soft); padding: .32rem .7rem; font-size: .8rem; font-weight: 650;
+    opacity: 0; transform: translate(-6px, -50%); transition: opacity .18s ease, transform .22s cubic-bezier(.2,.8,.2,1);
+  }
+  .rail-btn:hover .rail-tip, .rail-btn:focus-visible .rail-tip { opacity: 1; transform: translate(0, -50%); transition-delay: .12s; }
+  .rail-menu-panel { animation: rail-menu-in .28s cubic-bezier(.2,.8,.2,1) both; }
+  .menu-item { position: relative; display: flex; height: 3.25rem; align-items: center; gap: .9rem; border-radius: 15px; padding: .35rem .6rem; color: var(--muted-foreground); font-weight: 650; text-align: left; transition: color .2s, background .2s, transform .2s; }
+  .menu-item:hover { color: var(--foreground); background: var(--glass-soft); transform: translateX(2px); }
+  .menu-icon { display: flex; height: 2.75rem; width: 2.75rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 999px; transition: background .25s, color .25s, transform .25s cubic-bezier(.2,.8,.2,1); }
+  .menu-item:hover .menu-icon { transform: translateY(-1px) scale(1.08); }
+  .menu-item[data-active="true"] { color: var(--foreground); }
+  .menu-item[data-active="true"] .menu-icon { background: var(--muted); }
   .os-window { overflow: hidden; border: 1px solid var(--border); border-radius: 24px; background: var(--glass-strong); box-shadow: 0 40px 120px oklch(0.08 0.02 285 / 45%); }
   .os-wallpaper { background: radial-gradient(circle at 80% 15%, oklch(0.75 0.13 210 / 30%), transparent 40%), radial-gradient(circle at 10% 80%, oklch(0.65 0.24 5 / 24%), transparent 42%), linear-gradient(145deg, oklch(0.23 0.04 285), oklch(0.15 0.02 285)); }
   .os-island { border: 1px solid oklch(1 0 0 / 10%); border-radius: 999px; background: oklch(0.1 0.01 285 / 82%); color: oklch(0.96 0 0); box-shadow: 0 12px 35px oklch(0.05 0 0 / 25%); backdrop-filter: blur(16px); }
@@ -203,6 +228,8 @@
 }
 
 @keyframes page-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes rail-download-bob { 0% { transform: translateY(-1.5px) scale(1.13); } 45% { transform: translateY(1.5px) scale(1.13); } 100% { transform: translateY(-1.5px) scale(1.13); } }
+@keyframes rail-menu-in { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes float-slow { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-12px) rotate(1deg); } }
 @keyframes gradient-flow { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
 .animate-float-slow { animation: float-slow 7s ease-in-out infinite; }
