@@ -20,8 +20,19 @@ import type { Json } from "@/integrations/supabase/types";
 //   POST   cloud/settings-backup   (Bearer) { device_id | fingerprint, settings }
 //   GET    cloud/settings-backup   (Bearer) ?device_id=
 //   GET    release/latest          (public)
+//   GET    news | releases         (public; published releases, newest first)
+//   GET    keys                    (Bearer; masked keys + activation status)
+//   POST   keys/claim              (Bearer; claim/recover personal key)
+//   POST   keys/reveal             (Bearer) { key_id }
 //   GET    app/latest              (public, McOS Home auto-update)
 //   POST   auth/passkey/login/start    { code_challenge, redirect_port, state? }
+//                                      native in-app ceremony: { code_challenge, native: true, state? }
+//                                      (no loopback redirect; finish returns code+state in
+//                                      redirect_url with port 0 for the app to parse. Native
+//                                      clientDataJSON origin is asserted by McOS Home as
+//                                      https://getmcos.lovable.app; the server still verifies
+//                                      the single-use challenge, rpIdHash (platform-bound to
+//                                      getmcos.lovable.app), UP+UV, signature, sign count, PKCE.)
 //   POST   auth/passkey/register/start (Bearer)
 //   POST   auth/passkey/options        { ticket }
 //   POST   auth/passkey/finish         { ticket, credential }
@@ -1224,15 +1235,16 @@ async function handlePasskeyLoginStart(request: Request, admin: Admin): Promise<
     label: "code_challenge",
   })!;
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(codeChallenge)) throw badRequest("code_challenge is not valid.");
+  const native = body["native"] === true;
   const rawPort = body["redirect_port"] ?? body["redirectPort"];
-  if (typeof rawPort !== "number" || !Number.isInteger(rawPort) || rawPort < 1 || rawPort > 65535) {
+  if (!native && (typeof rawPort !== "number" || !Number.isInteger(rawPort) || rawPort < 1 || rawPort > 65535)) {
     throw badRequest("redirect_port is not valid.");
   }
   const state = pickString(body, ["state"], { maxLength: 512 });
   const created = await createPasskeyTicket(admin, {
     kind: "login",
     codeChallenge,
-    redirectPort: rawPort,
+    ...(native ? {} : { redirectPort: rawPort as number }),
     ...(state ? { state } : {}),
   });
   return jsonResponse(created);
@@ -1537,6 +1549,173 @@ async function handlePasskeyExchange(request: Request, admin: Admin): Promise<Re
   });
 }
 
+
+// --- My Keys + News (McOS Home 1.1.4) ---
+// Token-authenticated mirrors of the website's My Keys page
+// (listMyKeys / claimProductKey / revealMyKey in platform.functions.ts),
+// plus a public releases list for the News page. Keys are only ever
+// returned masked (last_group) except claim/reveal to the signed-in owner.
+
+async function handleKeysList(request: Request, admin: Admin): Promise<Response> {
+  const auth = await requireAuth(request, admin);
+  const [keysResult, activationsResult, devicesResult] = await Promise.all([
+    admin
+      .from("product_keys")
+      .select("id,release_id,last_group,status,device_limit,created_at,revoked_at")
+      .eq("user_id", auth.userId)
+      .order("created_at", { ascending: false }),
+    admin
+      .from("activations")
+      .select("id,key_id,device_id,created_at,revoked_at")
+      .eq("user_id", auth.userId)
+      .order("created_at", { ascending: false }),
+    admin.from("devices").select("id,device_name,model").eq("user_id", auth.userId),
+  ]);
+  if (keysResult.error || activationsResult.error || devicesResult.error) {
+    throw new ApiError(500, "internal_error", "Your product keys could not be loaded.");
+  }
+  const keys = keysResult.data ?? [];
+  const releaseIds = [...new Set(keys.map((key) => key.release_id).filter(Boolean))] as string[];
+  const versionByRelease = new Map<string, string>();
+  if (releaseIds.length) {
+    const { data: releases } = await admin.from("releases").select("id,version").in("id", releaseIds);
+    for (const release of releases ?? []) versionByRelease.set(release.id, release.version);
+  }
+  const deviceById = new Map((devicesResult.data ?? []).map((device) => [device.id, device]));
+  return jsonResponse({
+    keys: keys.map((key) => {
+      const acts = (activationsResult.data ?? []).filter((a) => a.key_id === key.id);
+      const active = acts.filter((a) => !a.revoked_at);
+      return {
+        id: key.id,
+        last_group: key.last_group,
+        status: key.status,
+        device_limit: key.device_limit,
+        created_at: key.created_at,
+        revoked_at: key.revoked_at,
+        version: key.release_id ? (versionByRelease.get(key.release_id) ?? null) : null,
+        active_activations: active.length,
+        total_activations: acts.length,
+        activated_devices: active
+          .map((a) => deviceById.get(a.device_id)?.device_name ?? "Removed device")
+          .join(", "),
+        activations: acts.map((a) => ({
+          id: a.id,
+          device_id: a.device_id,
+          device_name: deviceById.get(a.device_id)?.device_name ?? "Removed device",
+          created_at: a.created_at,
+          revoked_at: a.revoked_at,
+        })),
+      };
+    }),
+  });
+}
+
+async function handleKeysClaim(request: Request, admin: Admin): Promise<Response> {
+  rateLimit(request, "keys", 30, 10 * 60 * 1000);
+  const auth = await requireAuth(request, admin);
+  await parseJsonBody(request, true);
+  const keys = await import("@/lib/keys.server");
+  const { data: existing, error } = await admin
+    .from("product_keys")
+    .select("id,key_ciphertext,last_group,device_limit")
+    .eq("user_id", auth.userId)
+    .eq("status", "active")
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new ApiError(500, "internal_error", "Your product key could not be loaded.");
+  if (existing) {
+    try {
+      const key = await keys.decryptProductKey(existing.key_ciphertext);
+      return jsonResponse({
+        key,
+        key_id: existing.id,
+        last_group: existing.last_group,
+        device_limit: existing.device_limit,
+        created: false,
+      });
+    } catch {
+      // Placeholder ciphertext (seeded by migration): rotate in fresh material.
+      const material = await keys.createProductKeyMaterial();
+      const { error: updateError } = await admin
+        .from("product_keys")
+        .update({
+          key_hash: material.keyHash,
+          key_ciphertext: material.keyCiphertext,
+          last_group: material.lastGroup,
+        })
+        .eq("id", existing.id)
+        .eq("user_id", auth.userId);
+      if (updateError) throw new ApiError(500, "internal_error", "Your product key could not be repaired.");
+      return jsonResponse({
+        key: material.key,
+        key_id: existing.id,
+        last_group: material.lastGroup,
+        device_limit: existing.device_limit,
+        created: true,
+      });
+    }
+  }
+  const material = await keys.createProductKeyMaterial();
+  const { data: created, error: createError } = await admin
+    .from("product_keys")
+    .insert({
+      user_id: auth.userId,
+      release_id: null,
+      key_hash: material.keyHash,
+      key_ciphertext: material.keyCiphertext,
+      last_group: material.lastGroup,
+    })
+    .select("id,device_limit")
+    .single();
+  if (createError || !created) throw new ApiError(500, "internal_error", "Your product key could not be created.");
+  return jsonResponse({
+    key: material.key,
+    key_id: created.id,
+    last_group: material.lastGroup,
+    device_limit: created.device_limit,
+    created: true,
+  });
+}
+
+async function handleKeysReveal(request: Request, admin: Admin): Promise<Response> {
+  rateLimit(request, "keys", 30, 10 * 60 * 1000);
+  const auth = await requireAuth(request, admin);
+  const body = await parseJsonBody(request);
+  const keyId = pickUuid(body, ["key_id", "keyId", "id"], "key_id");
+  if (!keyId) throw badRequest("key_id is required.");
+  const keys = await import("@/lib/keys.server");
+  const { data: key, error } = await admin
+    .from("product_keys")
+    .select("id,key_ciphertext,last_group,status")
+    .eq("id", keyId)
+    .eq("user_id", auth.userId)
+    .maybeSingle();
+  if (error) throw new ApiError(500, "internal_error", "That product key could not be loaded.");
+  if (!key) throw new ApiError(404, "key_not_found", "That product key was not found.");
+  let plaintext: string;
+  try {
+    plaintext = await keys.decryptProductKey(key.key_ciphertext);
+  } catch {
+    throw new ApiError(500, "internal_error", "That product key could not be revealed. Try Claim my key to repair it.");
+  }
+  return jsonResponse({ id: key.id, key: plaintext, last_group: key.last_group, status: key.status });
+}
+
+async function handleNews(admin: Admin): Promise<Response> {
+  const { data, error } = await admin
+    .from("releases")
+    .select("id,version,notes,released_at,iso_url,iso_sha256,iso_size_bytes,usb_url")
+    .eq("is_published", true)
+    .order("released_at", { ascending: false })
+    .order("id")
+    .limit(50);
+  if (error) throw new ApiError(500, "internal_error", "McOS news could not be loaded.");
+  const releases = (data ?? []).map((release) => ({ ...release, download_url: release.iso_url }));
+  return jsonResponse({ releases, latest: releases[0] ?? null });
+}
+
 async function handlePasskeysList(request: Request, admin: Admin): Promise<Response> {
   rateLimit(request, "passkey", 60, 10 * 60 * 1000);
   const auth = await requireAuth(request, admin);
@@ -1597,6 +1776,11 @@ const KNOWN_PATHS = new Set([
   "auth/passkey/exchange",
   "auth/passkeys",
   "auth/passkey",
+  "keys",
+  "keys/claim",
+  "keys/reveal",
+  "news",
+  "releases",
 ]);
 
 async function handleApiRequest(request: Request): Promise<Response> {
@@ -1617,12 +1801,12 @@ async function handleApiRequest(request: Request): Promise<Response> {
         // Flat, stable shape: { version, setup_url, sha256, size, notes, app }
         return jsonResponse({
           app: "McOS Home",
-          version: "1.1.3",
+          version: "1.1.4",
           setup_url:
-            "https://drive.usercontent.google.com/download?id=1sv43JWSnpSjp1vup-pnZ6_0EOENRvplz&export=download&confirm=t",
-          sha256: "494b226b71a33231f9a91fedf32d7fef481098c1f91e04df8874f5f211934042",
-          size: 1610538,
-          notes: "Sidebar icons in the vertical middle; passkey sign-in fixed.",
+            "https://drive.usercontent.google.com/download?id=1lXwIrPR5mkB9fbaGVPVlDkqorMbWaUP3&export=download&confirm=t",
+          sha256: "6baaceceee92734075eda43fbc7126c10489587d5536db774bcb4efae9863282",
+          size: 1658266,
+          notes: "Split login showcase, My Keys + News, in-app passkey, tray + start with Windows, boot splash, animations.",
         });
       }
       case "GET release/latest": {
@@ -1638,6 +1822,11 @@ async function handleApiRequest(request: Request): Promise<Response> {
         if (error) throw new ApiError(500, "internal_error", "The latest release could not be loaded.");
         if (!release) throw new ApiError(404, "no_release", "No McOS release is published yet.");
         return jsonResponse({ release: { ...release, download_url: release.iso_url } });
+      }
+      case "GET news":
+      case "GET releases": {
+        const admin = await getAdmin();
+        return await handleNews(admin);
       }
     }
 
@@ -1669,6 +1858,12 @@ async function handleApiRequest(request: Request): Promise<Response> {
       case "DELETE auth/passkey":
       case "DELETE auth/passkeys":
         return await handlePasskeyDelete(request, admin, url);
+      case "GET keys":
+        return await handleKeysList(request, admin);
+      case "POST keys/claim":
+        return await handleKeysClaim(request, admin);
+      case "POST keys/reveal":
+        return await handleKeysReveal(request, admin);
       case "POST cloud/settings-backup":
         return await handleSettingsBackupPost(request, admin);
       case "GET cloud/settings-backup":

@@ -143,11 +143,15 @@ function PasskeyPage() {
         },
       });
       if (typeof result["redirect_url"] === "string") {
-        setDone("Signed in! Returning to McOS Home…");
+        setDone("You can close this tab, you're signed in in McOS Home");
         window.location.href = result["redirect_url"];
+        // The loopback page also tries to close; this covers browsers
+        // that let a script-opened tab close itself.
+        setTimeout(() => window.close(), 1200);
         return;
       }
-      setDone("Passkey added, return to McOS Home");
+      setDone("Passkey added! You can close this tab, you're signed in in McOS Home");
+      setTimeout(() => window.close(), 1200);
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === "NotAllowedError") {
         setError(
