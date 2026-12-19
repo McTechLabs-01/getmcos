@@ -1,7 +1,8 @@
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Download, KeyRound, Usb } from "lucide-react";
+import { Download, KeyRound, Usb, X } from "lucide-react";
 import { toast } from "sonner";
 import { latestReleaseQuery, contentQuery } from "@/lib/queries";
 import { pageHead } from "@/lib/head";
@@ -28,6 +29,22 @@ const usbMaker = {
   },
 };
 
+/**
+ * Start a file download without leaving getmcos. The download URLs serve
+ * `Content-Disposition: attachment`, so loading one in a hidden iframe makes
+ * the browser download the file while this tab stays exactly where it is.
+ * (A plain cross-origin link would navigate away; the `download` attribute
+ * is ignored cross-origin.)
+ */
+function downloadInPlace(url: string) {
+  const frame = document.createElement("iframe");
+  frame.style.display = "none";
+  frame.src = url;
+  document.body.appendChild(frame);
+  // Give the browser plenty of time to start the download before cleanup.
+  window.setTimeout(() => frame.remove(), 60_000);
+}
+
 export const Route = createFileRoute("/download")({
   loader: async ({ context }) => {
     await Promise.all([
@@ -48,10 +65,74 @@ function DownloadPage() {
   const { data: blocks } = useSuspenseQuery(contentQuery("download"));
   const { user, loading } = useAuth();
   const claim = useServerFn(claimDownload);
+
+  // Slide-in download panel: slides in from the right, then away on its own.
+  const [notice, setNotice] = useState<{ title: string; detail: string } | null>(null);
+  const [noticeVisible, setNoticeVisible] = useState(false);
+  const noticeTimers = useRef<number[]>([]);
+  const clearNoticeTimers = () => {
+    noticeTimers.current.forEach((timer) => window.clearTimeout(timer));
+    noticeTimers.current = [];
+  };
+  const hideNotice = () => {
+    clearNoticeTimers();
+    setNoticeVisible(false);
+    noticeTimers.current.push(window.setTimeout(() => setNotice(null), 450));
+  };
+  const showNotice = (title: string, detail: string, autoHideMs = 5500) => {
+    clearNoticeTimers();
+    setNotice({ title, detail });
+    // Next frame, so the panel transitions in from off-screen.
+    requestAnimationFrame(() => requestAnimationFrame(() => setNoticeVisible(true)));
+    if (autoHideMs > 0) {
+      noticeTimers.current.push(
+        window.setTimeout(() => {
+          setNoticeVisible(false);
+          noticeTimers.current.push(window.setTimeout(() => setNotice(null), 450));
+        }, autoHideMs),
+      );
+    }
+  };
+  useEffect(() => clearNoticeTimers, []);
+
+  const startDownload = (url: string, fileLabel: string, sizeBytes?: number | null) => {
+    downloadInPlace(url);
+    showNotice(
+      "Download starting",
+      `${fileLabel}${sizeBytes ? ` · ${formatBytes(sizeBytes)}` : ""} — staying right here on getmcos.`,
+    );
+  };
+  // Plain click downloads in place; modified clicks keep normal link behavior.
+  const downloadClick =
+    (url: string, fileLabel: string, sizeBytes?: number | null) =>
+    (event: MouseEvent<HTMLAnchorElement>) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      event.preventDefault();
+      startDownload(url, fileLabel, sizeBytes);
+    };
+
   const claimMutation = useMutation({
     mutationFn: (releaseId: string) => claim({ data: { releaseId } }),
-    onSuccess: () => toast.success("Your McOS product key is ready below."),
-    onError: (cause) => toast.error(friendlyError(cause)),
+    onSuccess: (data) => {
+      if (data.downloadUrl) {
+        downloadInPlace(data.downloadUrl);
+        showNotice(
+          "Download starting",
+          `McOS ${data.release.version} ISO${data.release.iso_size_bytes ? ` · ${formatBytes(data.release.iso_size_bytes)}` : ""} — your product key is ready below, and you can stay right here on getmcos.`,
+          7000,
+        );
+      } else {
+        showNotice(
+          "Your product key is ready",
+          "It is shown below — but no ISO is attached to this release yet, so nothing downloaded.",
+          8000,
+        );
+      }
+    },
+    onError: (cause) => {
+      showNotice("Download didn't start", friendlyError(cause), 8000);
+      toast.error(friendlyError(cause));
+    },
   });
   const claimed = claimMutation.data;
 
@@ -94,7 +175,14 @@ function DownloadPage() {
                   className="gradient-button"
                   size="lg"
                   disabled={claimMutation.isPending}
-                  onClick={() => claimMutation.mutate(release.id)}
+                  onClick={() => {
+                    showNotice(
+                      "Preparing your key and download…",
+                      "One moment — your personal product key and ISO link are being readied. The download starts by itself.",
+                      0,
+                    );
+                    claimMutation.mutate(release.id);
+                  }}
                 >
                   <KeyRound className="h-5 w-5" />
                   {claimMutation.isPending
@@ -142,7 +230,7 @@ function DownloadPage() {
               {claimed.downloadUrl ? (
                 <div>
                   <Button asChild className="gradient-button" size="lg">
-                    <a href={claimed.downloadUrl}>
+                    <a href={claimed.downloadUrl} onClick={downloadClick(claimed.downloadUrl, `McOS ${claimed.release.version} ISO`, claimed.release.iso_size_bytes)}>
                       <Download className="h-5 w-5" /> Download McOS {claimed.release.version} ISO
                     </a>
                   </Button>
@@ -202,7 +290,7 @@ function DownloadPage() {
               </div>
             </dl>
             <Button asChild className="gradient-button mt-5" size="lg">
-              <a href={usbMaker.setup.url}>
+              <a href={usbMaker.setup.url} onClick={downloadClick(usbMaker.setup.url, `McOS USB Maker Setup ${usbMaker.version}`, usbMaker.setup.size)}>
                 <Download className="h-5 w-5" /> Download USB Maker Setup
               </a>
             </Button>
@@ -226,7 +314,7 @@ function DownloadPage() {
               </div>
             </dl>
             <Button asChild variant="outline" className="mt-5" size="lg">
-              <a href={usbMaker.portable.url}>
+              <a href={usbMaker.portable.url} onClick={downloadClick(usbMaker.portable.url, `McOS USB Maker ${usbMaker.version} (portable)`, usbMaker.portable.size)}>
                 <Download className="h-5 w-5" /> Download portable .exe
               </a>
             </Button>
@@ -249,6 +337,37 @@ function DownloadPage() {
             <KeyRound className="h-5 w-5" /> Sign in for your McOS account
           </Link>
         </Button>
+      ) : null}
+
+      {notice ? (
+        <aside
+          role="status"
+          aria-live="polite"
+          className={`glass-panel fixed right-4 top-24 z-50 w-[min(22rem,calc(100vw-2rem))] p-5 transition-all duration-500 ease-[cubic-bezier(.2,.8,.2,1)] sm:right-6 ${
+            noticeVisible ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-[calc(100%+2rem)] opacity-0"
+          }`}
+        >
+          <div className="flex items-start gap-4">
+            <span className="gradient-button flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl">
+              <Download className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="font-black">{notice.title}</p>
+              <p className="mt-1 text-sm leading-6 text-muted-foreground">{notice.detail}</p>
+              <div className="mt-3 h-1 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                <div className="gradient-button h-full w-2/3 animate-pulse rounded-full" />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={hideNotice}
+              aria-label="Dismiss download panel"
+              className="shrink-0 rounded-full p-1.5 text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+        </aside>
       ) : null}
     </div>
   );
