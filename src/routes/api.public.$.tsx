@@ -1993,12 +1993,12 @@ async function handleApiRequest(request: Request): Promise<Response> {
         // Flat, stable shape: { version, setup_url, sha256, size, notes, app }
         return jsonResponse({
           app: "McOS Home",
-          version: "1.1.4",
+          version: "1.2.0",
           setup_url:
-            "https://drive.usercontent.google.com/download?id=1lXwIrPR5mkB9fbaGVPVlDkqorMbWaUP3&export=download&confirm=t",
-          sha256: "6baaceceee92734075eda43fbc7126c10489587d5536db774bcb4efae9863282",
-          size: 1658266,
-          notes: "Split login showcase, My Keys + News, in-app passkey, tray + start with Windows, boot splash, animations.",
+            "https://drive.usercontent.google.com/download?id=1rZ9xOiGKSTSCIh81dyS821gUKUuLgM0Q&export=download&confirm=t",
+          sha256: "129b2813a7c06ac16c36d348c00a20842b7956cdb09170408393346f83ec7b72",
+          size: 1735066,
+          notes: "Cloud drag-and-drop + search + share, Support, device rename/remove, McOS Cloud sync folder, Ctrl+K palette.",
         });
       }
       case "GET release/latest": {
