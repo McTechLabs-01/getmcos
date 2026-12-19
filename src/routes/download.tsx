@@ -360,7 +360,7 @@ function DownloadPage() {
         <aside
           role="status"
           aria-live="polite"
-          className={`glass-panel fixed right-4 top-24 z-50 w-[min(22rem,calc(100vw-2rem))] p-5 transition-all duration-500 ease-[cubic-bezier(.2,.8,.2,1)] sm:right-6 ${
+          className={`glass-panel fixed bottom-4 right-4 top-4 z-50 flex w-[min(22rem,calc(100vw-2rem))] flex-col rounded-3xl p-5 transition-all duration-500 ease-[cubic-bezier(.2,.8,.2,1)] sm:bottom-6 sm:right-6 sm:top-6 ${
             noticeVisible ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-[calc(100%+2rem)] opacity-0"
           }`}
         >
