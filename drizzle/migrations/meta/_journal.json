@@ -36,6 +36,13 @@
       "when": 1797645515039,
       "tag": "0004_revoke_admin_key_issue_brother_key",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797691998969,
+      "tag": "0005_publish_mcos_1_19_0",
+      "breakpoints": true
     }
   ]
 }
