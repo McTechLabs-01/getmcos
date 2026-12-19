@@ -1617,12 +1617,12 @@ async function handleApiRequest(request: Request): Promise<Response> {
         // Flat, stable shape: { version, setup_url, sha256, size, notes, app }
         return jsonResponse({
           app: "McOS Home",
-          version: "1.1.2",
+          version: "1.1.3",
           setup_url:
-            "https://drive.usercontent.google.com/download?id=1si7lKf_RE73EeCHRsnkWpbhJhPuCyQNQ&export=download&confirm=t",
-          sha256: "35da11f59feb73465e796b0ae1a46d7035d6ad865ce28fda1872707d7e5da665",
+            "https://drive.usercontent.google.com/download?id=1sv43JWSnpSjp1vup-pnZ6_0EOENRvplz&export=download&confirm=t",
+          sha256: "f5b37e7ed8a5e6e09a6899a9db216c243fedfe5aaea7dde80d25f80d63d3decb",
           size: 1610538,
-          notes: "Passkey sign-in, Windows notifications, rail icons dead-center, light mode everywhere, caption buttons fixed.",
+          notes: "Sidebar icons in the vertical middle; USB Maker and Settings stay at the bottom.",
         });
       }
       case "GET release/latest": {
