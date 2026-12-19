@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Eye, EyeOff, KeyRound, Monitor } from "lucide-react";
@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { pageHead } from "@/lib/head";
 import { formatDate, friendlyError } from "@/lib/format";
 import type { Activation, KeySummary } from "@/lib/types";
-import { deactivateDevice, listMyKeys, revealMyKey } from "@/lib/platform.functions";
+import { claimProductKey, deactivateDevice, listMyKeys, revealMyKey } from "@/lib/platform.functions";
 
 export const Route = createFileRoute("/keys")({
   head: () => pageHead("My Keys — Your McOS product keys", "Reveal and copy your McOS product keys, see which devices each key activated, and deactivate a device to free a slot."),
@@ -46,6 +46,8 @@ function KeysContent() {
   const fetchKeys = useServerFn(listMyKeys);
   const reveal = useServerFn(revealMyKey);
   const deactivate = useServerFn(deactivateDevice);
+  const claim = useServerFn(claimProductKey);
+  const [claimedKey, setClaimedKey] = useState<string | null>(null);
 
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   const [revealingId, setRevealingId] = useState<string | null>(null);
@@ -63,6 +65,17 @@ function KeysContent() {
       setConfirmDeactivateId(null);
       void queryClient.invalidateQueries({ queryKey: ["my-keys"] });
       void queryClient.invalidateQueries({ queryKey: ["my-devices"] });
+    },
+    onError: (cause) => toast.error(friendlyError(cause)),
+  });
+
+
+  const claimMutation = useMutation({
+    mutationFn: () => claim(),
+    onSuccess: (result) => {
+      setClaimedKey(result.key);
+      toast.success("Your product key is ready.");
+      void queryClient.invalidateQueries({ queryKey: ["my-keys"] });
     },
     onError: (cause) => toast.error(friendlyError(cause)),
   });
@@ -99,6 +112,15 @@ function KeysContent() {
         description="Only the last group is shown until you reveal a key. Each key activates a limited number of devices — deactivate one here to free a slot for a new PC."
       />
 
+
+      {claimedKey ? (
+        <div className="glass-panel mb-6 p-6 text-center">
+          <p className="eyebrow">Your McOS product key</p>
+          <code className="mt-2 block break-all font-mono text-xl font-black tracking-wider">{claimedKey}</code>
+          <div className="mt-4 flex justify-center"><CopyButton value={claimedKey} label="Copy key" /></div>
+          <p className="mt-3 text-muted-foreground">Enter it in McOS Settings &gt; Activation on your PC.</p>
+        </div>
+      ) : null}
       {keysQuery.isPending ? (
         <LoadingState label="Loading your keys…" />
       ) : keysQuery.isError ? (
@@ -112,10 +134,10 @@ function KeysContent() {
       ) : keys.length === 0 ? (
         <EmptyState
           title="No product keys yet"
-          body="Download McOS while signed in and your personal product key will be saved here, ready to activate your PCs."
+          body="Claim your personal product key here, ready to activate your PCs."
           action={
-            <Button asChild className="gradient-button">
-              <Link to="/download">Download McOS and get my key</Link>
+            <Button type="button" className="gradient-button" disabled={claimMutation.isPending} onClick={() => claimMutation.mutate()}>
+              {claimMutation.isPending ? "Claiming…" : "Claim my product key"}
             </Button>
           }
         />

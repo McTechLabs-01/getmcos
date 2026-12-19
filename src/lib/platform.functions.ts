@@ -182,6 +182,53 @@ export const revealMyKey = createServerFn({ method: "POST" })
     };
   });
 
+/** Claim (or recover) the signed-in user's personal product key. Unlike
+ * claimDownload this needs no published release, so a key can always be
+ * issued from My Keys. Idempotent: returns the existing active key, and
+ * repairs rows whose ciphertext is a placeholder (seeded by migration)
+ * by rotating in fresh key material. */
+export const claimProductKey = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    await assertAccountActive(context.userId);
+    const [{ supabaseAdmin }, keys] = await Promise.all([
+      import("@/integrations/supabase/client.server"),
+      import("@/lib/keys.server"),
+    ]);
+    const { data: existing, error } = await supabaseAdmin
+      .from("product_keys")
+      .select("id,key_ciphertext,last_group,device_limit")
+      .eq("user_id", context.userId)
+      .eq("status", "active")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) throw new Error("Your product key could not be loaded.");
+    if (existing) {
+      try {
+        const key = await keys.decryptProductKey(existing.key_ciphertext);
+        return { key, keyId: existing.id, lastGroup: existing.last_group, deviceLimit: existing.device_limit, created: false };
+      } catch {
+        const material = await keys.createProductKeyMaterial();
+        const { error: updateError } = await supabaseAdmin
+          .from("product_keys")
+          .update({ key_hash: material.keyHash, key_ciphertext: material.keyCiphertext, last_group: material.lastGroup })
+          .eq("id", existing.id)
+          .eq("user_id", context.userId);
+        if (updateError) throw new Error("Your product key could not be repaired.");
+        return { key: material.key, keyId: existing.id, lastGroup: material.lastGroup, deviceLimit: existing.device_limit, created: true };
+      }
+    }
+    const material = await keys.createProductKeyMaterial();
+    const { data: created, error: createError } = await supabaseAdmin
+      .from("product_keys")
+      .insert({ user_id: context.userId, release_id: null, key_hash: material.keyHash, key_ciphertext: material.keyCiphertext, last_group: material.lastGroup })
+      .select("id,device_limit")
+      .single();
+    if (createError || !created) throw new Error("Your product key could not be created.");
+    return { key: material.key, keyId: created.id, lastGroup: material.lastGroup, deviceLimit: created.device_limit, created: true };
+  });
+
 export const deactivateDevice = createServerFn({ method: "POST" })
   .inputValidator((input) =>
     z
