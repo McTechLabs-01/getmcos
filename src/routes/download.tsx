@@ -14,6 +14,20 @@ import { useAuth } from "@/components/AuthProvider";
 import { claimDownload } from "@/lib/platform.functions";
 import { formatBytes, formatDate, formatDateTime, friendlyError } from "@/lib/format";
 
+const usbMaker = {
+  version: "1.6.0",
+  setup: {
+    url: "https://drive.usercontent.google.com/download?id=1BcPaAa_HlX0uPwUHrcePfpFYgE0tNg-J&export=download&confirm=t",
+    size: 1297705,
+    sha256: "de647abfccf597148da8e1a848a200cdfab6f134dbcddd7073f10cf110983705",
+  },
+  portable: {
+    url: "https://drive.usercontent.google.com/download?id=1cmhnw8cmMKjNSUw9mOTxOlGmp0u5263b&export=download&confirm=t",
+    size: 554267,
+    sha256: "9254a5871037ffe042dcc226589bf03cea8594773d385a754d992cbb65d0bd43",
+  },
+};
+
 export const Route = createFileRoute("/download")({
   loader: async ({ context }) => {
     await Promise.all([
@@ -148,18 +162,6 @@ function DownloadPage() {
             </div>
           ) : null}
 
-          {release.usb_url ? (
-            <div className="mt-7">
-              <Button asChild variant="outline" size="lg">
-                <a href={release.usb_url}>
-                  <Usb className="h-5 w-5" /> Download USB Maker
-                </a>
-              </Button>
-              <p className="mt-3 text-muted-foreground">
-                USB Maker writes the ISO to a USB stick so an old PC can boot and install McOS.
-              </p>
-            </div>
-          ) : null}
         </section>
       ) : (
         <EmptyState
@@ -167,6 +169,73 @@ function DownloadPage() {
           body="There is no ISO, product key, file size, or checksum to give you yet. An administrator can add the first verified release in the admin area."
         />
       )}
+      <section className="glass-panel mt-10 p-7 sm:p-10" aria-labelledby="usb-maker-heading">
+        <p className="eyebrow">Make a bootable USB</p>
+        <h2 id="usb-maker-heading" className="mt-3 flex items-center gap-3 text-4xl font-black">
+          <Usb className="h-9 w-9" aria-hidden="true" /> McOS USB Maker
+        </h2>
+        <p className="mt-5 text-lg leading-8 text-muted-foreground">
+          Turn a USB stick into a bootable McOS installer — no admin account needed for the normal mode. Pick the
+          McOS ISO, pick your stick, and USB Maker does the rest, including McOS Recovery tools for fixing dual-boot.
+        </p>
+        <p className="mt-3 text-muted-foreground">
+          Version {usbMaker.version} · Windows · Download it in your web browser.
+        </p>
+        <div className="mt-7 grid gap-4 sm:grid-cols-2">
+          <div className="glass-subtle p-5">
+            <h3 className="text-xl font-bold">USB Maker Setup</h3>
+            <p className="mt-2 text-muted-foreground">
+              Recommended. Installs USB Maker for your user account, with a Start Menu shortcut — still no admin needed.
+            </p>
+            <dl className="mt-4 space-y-3">
+              <div>
+                <dt className="text-sm text-muted-foreground">File size</dt>
+                <dd className="mt-1 font-bold">{formatBytes(usbMaker.setup.size)}</dd>
+              </div>
+              <div>
+                <dt className="text-sm text-muted-foreground">SHA-256</dt>
+                <dd className="mt-1 break-all font-mono text-sm">{usbMaker.setup.sha256}</dd>
+                <div className="mt-3">
+                  <CopyButton value={usbMaker.setup.sha256} label="Copy checksum" />
+                </div>
+              </div>
+            </dl>
+            <Button asChild className="gradient-button mt-5" size="lg">
+              <a href={usbMaker.setup.url}>
+                <Download className="h-5 w-5" /> Download USB Maker Setup
+              </a>
+            </Button>
+          </div>
+          <div className="glass-subtle p-5">
+            <h3 className="text-xl font-bold">Portable USB Maker</h3>
+            <p className="mt-2 text-muted-foreground">
+              No install — just download and run the single .exe file.
+            </p>
+            <dl className="mt-4 space-y-3">
+              <div>
+                <dt className="text-sm text-muted-foreground">File size</dt>
+                <dd className="mt-1 font-bold">{formatBytes(usbMaker.portable.size)}</dd>
+              </div>
+              <div>
+                <dt className="text-sm text-muted-foreground">SHA-256</dt>
+                <dd className="mt-1 break-all font-mono text-sm">{usbMaker.portable.sha256}</dd>
+                <div className="mt-3">
+                  <CopyButton value={usbMaker.portable.sha256} label="Copy checksum" />
+                </div>
+              </div>
+            </dl>
+            <Button asChild variant="outline" className="mt-5" size="lg">
+              <a href={usbMaker.portable.url}>
+                <Download className="h-5 w-5" /> Download portable .exe
+              </a>
+            </Button>
+          </div>
+        </div>
+        <p className="mt-5 text-muted-foreground">
+          Windows may warn that the app is unsigned — that is expected for now. Check the SHA-256 above matches your
+          download before running it.
+        </p>
+      </section>
       <div className="mt-10">
         <ContentBlocks blocks={blocks} section="requirements" layout="list" />
         <div className="mt-6">
