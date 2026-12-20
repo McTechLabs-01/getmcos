@@ -2219,12 +2219,12 @@ async function handleApiRequest(request: Request): Promise<Response> {
         // Flat, stable shape: { version, setup_url, sha256, size, notes, app }
         return jsonResponse({
           app: "McOS Home",
-          version: "1.2.1",
+          version: "1.3.0",
           setup_url:
-            "https://drive.usercontent.google.com/download?id=1w4woWUDIPmmjDKFhV-BVnLRgbeGTPxGb&export=download&confirm=t",
-          sha256: "0feb2c551faf132a0c02e0ea2673109fd08bb50ce1685f14b7f57395267b8c64",
-          size: 1762714,
-          notes: "USB Doctor: repair corrupted USB drives, format, speed test, eject, backup/restore.",
+            "https://drive.usercontent.google.com/download?id=1Q437mRjft-xnFrJNNpbXT75Nvn7V19Ng&export=download&confirm=t",
+          sha256: "845e3d9895ecc40071636c51ef1d3e941a303705389e94ccbbd1cd5c122ab8d0",
+          size: 1814490,
+          notes: "Notes that sync with getmcos, Photos, ISO Library, dashboard widgets, accent picker, and backup reminders.",
         });
       }
       case "GET release/latest": {
