@@ -50,6 +50,13 @@
       "when": 1797711941715,
       "tag": "0006_support_notification_status",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797732758901,
+      "tag": "0007_notes",
+      "breakpoints": true
     }
   ]
 }

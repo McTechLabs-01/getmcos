@@ -24,6 +24,9 @@ import type { Json } from "@/integrations/supabase/types";
 //   GET    cloud/share             (Bearer) ?id=    (alias)
 //   POST   support                 (Bearer) { subject, message, diagnostics? } -> { ok, id }
 //   GET    support                 (Bearer) -> { tickets: [{ id, subject, status, created_at }] }
+//   GET    notes                   (Bearer) -> { notes: [{ id, title, body, created_at, updated_at }] }
+//   POST   notes                   (Bearer) { id?, title, body } -> { note: {...} } (create/update own)
+//   DELETE notes?id=               (Bearer) -> { ok: true } (own only)
 //   POST   cloud/settings-backup   (Bearer) { device_id | fingerprint, settings }
 //   GET    cloud/settings-backup   (Bearer) ?device_id=
 //   GET    release/latest          (public)
@@ -1039,6 +1042,208 @@ async function handleDeviceRemove(
   return jsonResponse({ ok: true, id, device: data });
 }
 
+// --- McOS Home 1.3.0: Notes ---
+//
+// One row per note in public.notes, owned by user_id. Every query is scoped
+// to the signed-in user, so another account's note id behaves exactly like a
+// missing one (404), including on update and delete. POST without an id
+// creates; POST with an id updates that owned note, or creates it under that
+// client-chosen id when it does not exist yet (offline-created notes syncing
+// up). A client id already taken by someone else is a 404, never a leak.
+
+const NOTE_COLUMNS = "id,title,body,created_at,updated_at";
+const NOTE_TITLE_MAX = 160;
+const NOTE_BODY_MAX = 20_000;
+const NOTES_PER_USER_MAX = 1_000;
+
+// notes is not in the generated Database types yet (same pattern as passkeys).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function notesDb(admin: Admin): any {
+  return admin;
+}
+
+type NoteRow = {
+  id: string;
+  title: string;
+  body: string;
+  created_at: string;
+  updated_at: string;
+};
+
+function notePayload(row: NoteRow): NoteRow {
+  return {
+    id: row.id,
+    title: row.title,
+    body: row.body,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+// Like pickString, but preserves the text as written (note bodies keep their
+// leading/trailing whitespace and blank lines). Title is trimmed by caller.
+function pickNoteText(body: Body, name: string, maxLength: number): string | undefined {
+  const value = body[name];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw badRequest(`${name} must be text.`);
+  if (value.length > maxLength) throw badRequest(`${name} is too long.`);
+  return value;
+}
+
+async function handleNotesGet(
+  request: Request,
+  admin: Admin,
+  auth: AuthenticatedUser,
+): Promise<Response> {
+  rateLimit(request, "notes-read", 120, 10 * 60 * 1000);
+  const { data, error } = await notesDb(admin)
+    .from("notes")
+    .select(NOTE_COLUMNS)
+    .eq("user_id", auth.userId)
+    .order("updated_at", { ascending: false })
+    .order("created_at", { ascending: false })
+    .order("id")
+    .limit(NOTES_PER_USER_MAX);
+  if (error) throw new ApiError(500, "internal_error", "Your notes could not be loaded.");
+  return jsonResponse(
+    { notes: ((data ?? []) as NoteRow[]).map(notePayload) },
+    200,
+    { "X-McOS-Notes-API": "1" },
+  );
+}
+
+async function handleNotesPost(
+  request: Request,
+  admin: Admin,
+  auth: AuthenticatedUser,
+): Promise<Response> {
+  rateLimit(request, "notes-write", 60, 10 * 60 * 1000);
+  const body = await parseJsonBody(request);
+  const id = pickUuid(body, ["id"], "id");
+  const rawTitle = pickNoteText(body, "title", NOTE_TITLE_MAX);
+  const title = rawTitle?.trim();
+  const noteBody = pickNoteText(body, "body", NOTE_BODY_MAX);
+
+  if (id) {
+    // Update own note only; fields left out keep their current values.
+    const patch: Record<string, string> = {};
+    if (title !== undefined) patch["title"] = title;
+    if (noteBody !== undefined) patch["body"] = noteBody;
+    if (Object.keys(patch).length === 0) {
+      const { data, error } = await notesDb(admin)
+        .from("notes")
+        .select(NOTE_COLUMNS)
+        .eq("id", id)
+        .eq("user_id", auth.userId)
+        .maybeSingle();
+      if (error) throw new ApiError(500, "internal_error", "That note could not be saved.");
+      if (data) {
+        return jsonResponse({ note: notePayload(data as NoteRow) }, 200, {
+          "X-McOS-Notes-API": "1",
+        });
+      }
+    } else {
+      const { data, error } = await notesDb(admin)
+        .from("notes")
+        .update(patch)
+        .eq("id", id)
+        .eq("user_id", auth.userId)
+        .select(NOTE_COLUMNS)
+        .maybeSingle();
+      if (error) throw new ApiError(500, "internal_error", "That note could not be saved.");
+      if (data) {
+        return jsonResponse({ note: notePayload(data as NoteRow) }, 200, {
+          "X-McOS-Notes-API": "1",
+        });
+      }
+    }
+    // Not an owned note: fall through to create under the client-chosen id.
+    // If that id belongs to another account the insert hits the primary key
+    // and is reported as note_not_found below.
+  }
+
+  const { count, error: countError } = await notesDb(admin)
+    .from("notes")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", auth.userId);
+  if (countError) throw new ApiError(500, "internal_error", "That note could not be saved.");
+  if ((count ?? 0) >= NOTES_PER_USER_MAX) {
+    throw new ApiError(400, "note_limit_reached", "You have reached the limit of 1,000 notes.");
+  }
+
+  const { data, error } = await notesDb(admin)
+    .from("notes")
+    .insert({
+      ...(id ? { id } : {}),
+      user_id: auth.userId,
+      title: title ?? "",
+      body: noteBody ?? "",
+    })
+    .select(NOTE_COLUMNS)
+    .single();
+  if (error || !data) {
+    if (id && error?.code === "23505") {
+      throw new ApiError(404, "note_not_found", "That note was not found.");
+    }
+    throw new ApiError(500, "internal_error", "That note could not be saved.");
+  }
+  return jsonResponse({ note: notePayload(data as NoteRow) }, 200, { "X-McOS-Notes-API": "1" });
+}
+
+async function handleNotesDelete(
+  request: Request,
+  admin: Admin,
+  auth: AuthenticatedUser,
+  url: URL,
+): Promise<Response> {
+  rateLimit(request, "notes-write", 60, 10 * 60 * 1000);
+  const id = queryUuid(url, "id");
+  if (!id) throw badRequest("A note id is required.");
+  const { data, error } = await notesDb(admin)
+    .from("notes")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", auth.userId)
+    .select("id");
+  if (error) throw new ApiError(500, "internal_error", "That note could not be deleted.");
+  if (!data || data.length === 0) {
+    throw new ApiError(404, "note_not_found", "That note was not found.");
+  }
+  return jsonResponse({ ok: true }, 200, { "X-McOS-Notes-API": "1" });
+}
+
+// Notes dispatch runs before the generic signed-in switch so every method on
+// this path (including unsupported ones) requires auth first, and so notes
+// responses carry the X-McOS-Notes-API marker header even on a 401.
+async function handleNotes(request: Request, admin: Admin, url: URL): Promise<Response> {
+  try {
+    const auth = await requireAuth(request, admin);
+    switch (request.method) {
+      case "GET":
+        return await handleNotesGet(request, admin, auth);
+      case "POST":
+        return await handleNotesPost(request, admin, auth);
+      case "DELETE":
+        return await handleNotesDelete(request, admin, auth, url);
+      default:
+        throw new ApiError(
+          405,
+          "method_not_allowed",
+          "That method is not supported for this endpoint.",
+        );
+    }
+  } catch (error) {
+    if (error instanceof ApiError) {
+      return jsonResponse(
+        { error: { code: error.code, message: error.message } },
+        error.status,
+        { "X-McOS-Notes-API": "1" },
+      );
+    }
+    throw error;
+  }
+}
+
 // --- Passkeys (WebAuthn) ---
 //
 // Browser ceremony on https://getmcos.lovable.app/passkey (Windows Hello /
@@ -1978,6 +2183,7 @@ const KNOWN_PATHS = new Set([
   "cloud/file",
   "cloud/share",
   "support",
+  "notes",
   "cloud/settings-backup",
   "release/latest",
   "app/latest",
@@ -2080,6 +2286,15 @@ async function handleApiRequest(request: Request): Promise<Response> {
         return await handleSettingsBackupPost(request, admin);
       case "GET cloud/settings-backup":
         return await handleSettingsBackupGet(request, admin, url);
+      case "GET notes":
+      case "POST notes":
+      case "DELETE notes":
+        return await handleNotes(request, admin, url);
+    }
+
+    // Any other method on notes still requires auth (then 405s in handleNotes).
+    if (path === "notes") {
+      return await handleNotes(request, admin, url);
     }
 
     // Everything below requires a signed-in account.
