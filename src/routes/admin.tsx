@@ -682,6 +682,7 @@ function WallpaperEditor({
     type: wallpaper?.type ?? ("video" as Wallpaper["type"]),
     url: wallpaper?.url ?? "",
     thumbUrl: wallpaper?.thumb_url ?? "",
+    season: wallpaper?.season ?? "",
     isPublished: wallpaper?.is_published ?? true,
   });
   const set = (patch: Partial<typeof form>) => setForm((current) => ({ ...current, ...patch }));
@@ -695,6 +696,7 @@ function WallpaperEditor({
           type: form.type,
           url: form.url,
           thumbUrl: form.thumbUrl || null,
+          season: (form.season || null) as Wallpaper["season"],
           isPublished: form.isPublished,
         },
       }),
@@ -742,6 +744,23 @@ function WallpaperEditor({
             <option value="video">Video (live MP4)</option>
             <option value="image">Image</option>
             <option value="gif">GIF</option>
+          </select>
+        </Field>
+        <Field label="Season" hint="Groups the wallpaper in McOS Live.">
+          <select
+            className="form-input"
+            value={form.season}
+            onChange={(e) => set({ season: e.target.value })}
+          >
+            <option value="">No season</option>
+            <option value="winter">Winter</option>
+            <option value="christmas">Christmas</option>
+            <option value="newyear">New Year</option>
+            <option value="spring">Spring</option>
+            <option value="summer">Summer</option>
+            <option value="fall">Fall</option>
+            <option value="halloween">Halloween</option>
+            <option value="valentine">Valentine&apos;s</option>
           </select>
         </Field>
         <Field label="Published">
@@ -1098,7 +1117,7 @@ const API_ENDPOINTS: Array<{ method: string; path: string; auth: string; purpose
   { method: "POST", path: "/api/public/cloud/settings-backup", auth: "Bearer token", purpose: "{device_id, blob} — settings/personalization backup for a device." },
   { method: "GET", path: "/api/public/cloud/settings-backup?device_id=…", auth: "Bearer token", purpose: "Latest settings backup, for restore on a new PC." },
   { method: "GET", path: "/api/public/release/latest", auth: "Public", purpose: "{version, notes, iso_url, iso_sha256, iso_size_bytes} — how McOS and USB Maker find the current release." },
-  { method: "GET", path: "/api/public/wallpapers", auth: "Public", purpose: "{wallpapers: [{id, name, type, url, thumb_url, created_at}]} — the McOS Live catalog, published rows newest first. Manage it in the Wallpapers tab." },
+  { method: "GET", path: "/api/public/wallpapers", auth: "Public", purpose: "{wallpapers: [{id, name, type, url, thumb_url, season, created_at}]} — the McOS Live catalog, published rows newest first; season groups by winter/christmas/newyear/spring/summer/fall/halloween/valentine (null when untagged). Manage it in the Wallpapers tab." },
 ];
 
 function ApiDocsSection() {
