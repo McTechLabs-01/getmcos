@@ -64,6 +64,13 @@
       "when": 1797954109222,
       "tag": "0008_wallpapers",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797964595380,
+      "tag": "0009_wallpapers_season",
+      "breakpoints": true
     }
   ]
 }
