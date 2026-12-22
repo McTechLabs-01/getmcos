@@ -443,3 +443,82 @@ export const setSupportStatus = createServerFn({ method: "POST" })
     if (error) throw new Error("That support message could not be updated. Please try again.");
     return { success: true };
   });
+
+export type Wallpaper = {
+  id: string;
+  name: string;
+  type: "video" | "image" | "gif";
+  url: string;
+  thumb_url: string | null;
+  is_published: boolean;
+  created_at: string;
+};
+
+// wallpapers is not in the generated Database types yet (same pattern as
+// notes in the public API), so query it through an untyped client.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function wallpapersDb(supabaseAdmin: unknown): any {
+  return supabaseAdmin;
+}
+
+const WALLPAPER_COLUMNS = "id,name,type,url,thumb_url,is_published,created_at";
+
+export const listWallpapersAdmin = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<{ wallpapers: Wallpaper[] }> => {
+    const supabaseAdmin = await adminClient(context);
+    const { data, error } = await wallpapersDb(supabaseAdmin)
+      .from("wallpapers")
+      .select(WALLPAPER_COLUMNS)
+      .order("created_at", { ascending: false })
+      .order("id")
+      .limit(200);
+    if (error) throw new Error("The wallpaper catalog could not be loaded. Please try again.");
+    return { wallpapers: (data ?? []) as Wallpaper[] };
+  });
+
+export const saveWallpaper = createServerFn({ method: "POST" })
+  .inputValidator((input) =>
+    z
+      .object({
+        id: idSchema.nullable().optional(),
+        name: z.string().trim().min(1, "Give the wallpaper a name.").max(160),
+        type: z.enum(["video", "image", "gif"]),
+        url: z.string().trim().url("Enter a full URL starting with https://").max(2048),
+        thumbUrl: optionalUrl,
+        isPublished: z.boolean(),
+      })
+      .parse(input),
+  )
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ data, context }) => {
+    const supabaseAdmin = await adminClient(context);
+    const row = {
+      name: data.name,
+      type: data.type,
+      url: data.url,
+      thumb_url: data.thumbUrl,
+      is_published: data.isPublished,
+      updated_at: new Date().toISOString(),
+    };
+    const query = data.id
+      ? wallpapersDb(supabaseAdmin).from("wallpapers").update(row).eq("id", data.id)
+      : wallpapersDb(supabaseAdmin).from("wallpapers").insert(row);
+    const { data: saved, error } = await query.select(WALLPAPER_COLUMNS).single();
+    if (error || !saved) {
+      throw new Error(
+        "That wallpaper could not be saved. Check the URL is not already in the catalog, then try again.",
+      );
+    }
+    return { wallpaper: saved as Wallpaper };
+  });
+
+export const deleteWallpaper = createServerFn({ method: "POST" })
+  .inputValidator((input) => z.object({ id: idSchema }).parse(input))
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ data, context }) => {
+    const supabaseAdmin = await adminClient(context);
+    const { error } = await wallpapersDb(supabaseAdmin).from("wallpapers").delete().eq("id", data.id);
+    if (error) throw new Error("That wallpaper could not be deleted. Please try again.");
+    return { success: true };
+  });
