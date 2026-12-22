@@ -450,6 +450,9 @@ export type Wallpaper = {
   type: "video" | "image" | "gif";
   url: string;
   thumb_url: string | null;
+  season:
+    | "winter" | "christmas" | "newyear" | "spring" | "summer" | "fall"
+    | "halloween" | "valentine" | null;
   is_published: boolean;
   created_at: string;
 };
@@ -461,7 +464,10 @@ function wallpapersDb(supabaseAdmin: unknown): any {
   return supabaseAdmin;
 }
 
-const WALLPAPER_COLUMNS = "id,name,type,url,thumb_url,is_published,created_at";
+const WALLPAPER_COLUMNS = "id,name,type,url,thumb_url,season,is_published,created_at";
+export const WALLPAPER_SEASONS = [
+  "winter", "christmas", "newyear", "spring", "summer", "fall", "halloween", "valentine",
+] as const;
 
 export const listWallpapersAdmin = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
@@ -486,6 +492,7 @@ export const saveWallpaper = createServerFn({ method: "POST" })
         type: z.enum(["video", "image", "gif"]),
         url: z.string().trim().url("Enter a full URL starting with https://").max(2048),
         thumbUrl: optionalUrl,
+        season: z.enum(WALLPAPER_SEASONS).nullable().optional(),
         isPublished: z.boolean(),
       })
       .parse(input),
@@ -498,6 +505,9 @@ export const saveWallpaper = createServerFn({ method: "POST" })
       type: data.type,
       url: data.url,
       thumb_url: data.thumbUrl,
+      // Only touch season when the caller sent it, so older clients saving
+      // a wallpaper do not clear its season tag.
+      ...(data.season !== undefined ? { season: data.season } : {}),
       is_published: data.isPublished,
       updated_at: new Date().toISOString(),
     };
