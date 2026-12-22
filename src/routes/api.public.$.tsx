@@ -35,6 +35,7 @@ import type { Json } from "@/integrations/supabase/types";
 //   POST   keys/claim              (Bearer; claim/recover personal key)
 //   POST   keys/reveal             (Bearer) { key_id }
 //   GET    app/latest              (public, McOS Home auto-update)
+//   GET    wallpapers              (public, McOS Live catalog; CORS open)
 //   POST   auth/passkey/login/start    { code_challenge, redirect_port, state? }
 //                                      native in-app ceremony: { code_challenge, native: true, state? }
 //                                      (no loopback redirect; finish returns code+state in
@@ -2129,6 +2130,57 @@ async function handleNews(admin: Admin): Promise<Response> {
   return jsonResponse({ releases, latest: releases[0] ?? null });
 }
 
+// --- McOS Live: Wallpapers catalog ---
+//
+// Published rows from public.wallpapers, newest first. Public and CORS-open
+// so the McOS Live app (and anything else) can read the catalog without an
+// account. Managed from the admin Wallpapers tab. If the table is missing or
+// the query fails, an empty catalog is returned instead of an error so the
+// app can fall back to its bundled wallpapers.
+
+const WALLPAPER_COLUMNS = "id,name,type,url,thumb_url,created_at";
+const WALLPAPERS_MAX = 200;
+const WALLPAPER_CORS_HEADERS = { "Access-Control-Allow-Origin": "*" };
+
+// wallpapers is not in the generated Database types yet (same pattern as notes).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function wallpapersDb(admin: Admin): any {
+  return admin;
+}
+
+type WallpaperRow = {
+  id: string;
+  name: string;
+  type: string;
+  url: string;
+  thumb_url: string | null;
+  created_at: string;
+};
+
+async function handleWallpapers(request: Request, admin: Admin): Promise<Response> {
+  rateLimit(request, "wallpapers-read", 120, 10 * 60 * 1000);
+  const { data, error } = await wallpapersDb(admin)
+    .from("wallpapers")
+    .select(WALLPAPER_COLUMNS)
+    .eq("is_published", true)
+    .order("created_at", { ascending: false })
+    .order("id")
+    .limit(WALLPAPERS_MAX);
+  if (error) {
+    console.error("[api/public] wallpapers query failed", error);
+    return jsonResponse({ wallpapers: [] }, 200, WALLPAPER_CORS_HEADERS);
+  }
+  const wallpapers = ((data ?? []) as WallpaperRow[]).map((row) => ({
+    id: row.id,
+    name: row.name,
+    type: row.type,
+    url: row.url,
+    thumb_url: row.thumb_url,
+    created_at: row.created_at,
+  }));
+  return jsonResponse({ wallpapers }, 200, WALLPAPER_CORS_HEADERS);
+}
+
 async function handlePasskeysList(request: Request, admin: Admin): Promise<Response> {
   rateLimit(request, "passkey", 60, 10 * 60 * 1000);
   const auth = await requireAuth(request, admin);
@@ -2199,6 +2251,7 @@ const KNOWN_PATHS = new Set([
   "keys/reveal",
   "news",
   "releases",
+  "wallpapers",
 ]);
 
 async function handleApiRequest(request: Request): Promise<Response> {
@@ -2246,6 +2299,19 @@ async function handleApiRequest(request: Request): Promise<Response> {
         const admin = await getAdmin();
         return await handleNews(admin);
       }
+      case "GET wallpapers": {
+        const admin = await getAdmin();
+        return await handleWallpapers(request, admin);
+      }
+      case "OPTIONS wallpapers":
+        return new Response(null, {
+          status: 204,
+          headers: {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+          },
+        });
     }
 
     const admin = await getAdmin();
