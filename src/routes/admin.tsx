@@ -3,8 +3,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  BarChart3, BookOpenText, Download, FileText, KeyRound, LifeBuoy, LockKeyhole,
-  Plus, Save, ShieldCheck, Trash2, UploadCloud, Users,
+  BarChart3, BookOpenText, Download, FileText, Image as ImageIcon, KeyRound, LifeBuoy,
+  LockKeyhole, Plus, Save, ShieldCheck, Trash2, UploadCloud, Users,
 } from "lucide-react";
 import * as tus from "tus-js-client";
 import { toast } from "sonner";
@@ -17,9 +17,10 @@ import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  deleteContentBlock, deleteRelease, getAdminOverview, issueKeyAdmin, revokeKeyAdmin,
-  saveContentBlock, saveRelease, setSupportStatus, updateUserAdmin,
-  type AdminOverview,
+  deleteContentBlock, deleteRelease, deleteWallpaper, getAdminOverview, issueKeyAdmin,
+  listWallpapersAdmin, revokeKeyAdmin, saveContentBlock, saveRelease, saveWallpaper,
+  setSupportStatus, updateUserAdmin,
+  type AdminOverview, type Wallpaper,
 } from "@/lib/admin.functions";
 import type { ContentBlock, Profile, Release } from "@/lib/types";
 import { formatBytes, formatDate, formatDateTime, friendlyError } from "@/lib/format";
@@ -33,6 +34,7 @@ const TABS = [
   { id: "stats", label: "Stats", icon: BarChart3 },
   { id: "content", label: "Content", icon: FileText },
   { id: "releases", label: "Releases", icon: Download },
+  { id: "wallpapers", label: "Wallpapers", icon: ImageIcon },
   { id: "users", label: "Users", icon: Users },
   { id: "keys", label: "Keys", icon: KeyRound },
   { id: "support", label: "Support", icon: LifeBuoy },
@@ -147,6 +149,7 @@ function AdminDashboard() {
           {tab === "stats" ? <StatsSection overview={overview} /> : null}
           {tab === "content" ? <ContentSection blocks={overview.contentBlocks} /> : null}
           {tab === "releases" ? <ReleasesSection releases={overview.releases} /> : null}
+          {tab === "wallpapers" ? <WallpapersSection /> : null}
           {tab === "users" ? <UsersSection users={overview.users} /> : null}
           {tab === "keys" ? <KeysSection overview={overview} /> : null}
           {tab === "support" ? <SupportSection overview={overview} /> : null}
@@ -608,6 +611,180 @@ function ReleaseEditor({ release, onDone }: { release: Release | null; onDone?: 
   );
 }
 
+function WallpapersSection() {
+  const queryClient = useQueryClient();
+  const fetchWallpapers = useServerFn(listWallpapersAdmin);
+  const wallpapersQuery = useQuery({
+    queryKey: ["admin-wallpapers"],
+    queryFn: async () => (await fetchWallpapers()) as { wallpapers: Wallpaper[] },
+  });
+  const [adding, setAdding] = useState(false);
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ["admin-wallpapers"] });
+  const wallpapers = wallpapersQuery.data?.wallpapers ?? [];
+
+  return (
+    <div className="space-y-6">
+      <section className="glass-panel p-6 sm:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-black tracking-tight">Wallpapers for McOS Live</h2>
+            <p className="mt-2 max-w-3xl text-lg leading-8 text-muted-foreground">
+              Published wallpapers appear in the McOS Live catalog (
+              <code>GET /api/public/wallpapers</code>) the moment you save, newest first. Host the file
+              anywhere with a direct download link (the winter pack lives in the Google Drive folder
+              “McOS Wallpapers”, anyone-with-link) and paste its URL here.
+            </p>
+          </div>
+          <Button type="button" className="gradient-button" onClick={() => setAdding((value) => !value)}>
+            <Plus className="h-4 w-4" /> {adding ? "Close new wallpaper" : "Add wallpaper"}
+          </Button>
+        </div>
+      </section>
+      {adding ? (
+        <WallpaperEditor
+          wallpaper={null}
+          onChanged={refresh}
+          onDone={() => setAdding(false)}
+        />
+      ) : null}
+      {wallpapersQuery.isPending ? (
+        <LoadingState label="Loading the wallpaper catalog…" />
+      ) : wallpapersQuery.isError ? (
+        <EmptyState
+          title="The wallpaper catalog could not be loaded"
+          body={friendlyError(wallpapersQuery.error)}
+          action={<Button className="gradient-button" onClick={() => void wallpapersQuery.refetch()}>Try again</Button>}
+        />
+      ) : wallpapers.length === 0 && !adding ? (
+        <EmptyState title="No wallpapers yet" body="Add the first wallpaper above, paste its hosted URL, tick Published, and it appears in McOS Live." />
+      ) : (
+        wallpapers.map((wallpaper) => (
+          <WallpaperEditor key={wallpaper.id} wallpaper={wallpaper} onChanged={refresh} />
+        ))
+      )}
+    </div>
+  );
+}
+
+function WallpaperEditor({
+  wallpaper,
+  onChanged,
+  onDone,
+}: {
+  wallpaper: Wallpaper | null;
+  onChanged: () => void;
+  onDone?: () => void;
+}) {
+  const save = useServerFn(saveWallpaper);
+  const remove = useServerFn(deleteWallpaper);
+  const [form, setForm] = useState({
+    name: wallpaper?.name ?? "",
+    type: wallpaper?.type ?? ("video" as Wallpaper["type"]),
+    url: wallpaper?.url ?? "",
+    thumbUrl: wallpaper?.thumb_url ?? "",
+    isPublished: wallpaper?.is_published ?? true,
+  });
+  const set = (patch: Partial<typeof form>) => setForm((current) => ({ ...current, ...patch }));
+
+  const saveMutation = useMutation({
+    mutationFn: () =>
+      save({
+        data: {
+          id: wallpaper?.id ?? null,
+          name: form.name,
+          type: form.type,
+          url: form.url,
+          thumbUrl: form.thumbUrl || null,
+          isPublished: form.isPublished,
+        },
+      }),
+    onSuccess: () => {
+      toast.success(wallpaper ? "Wallpaper saved — the catalog is live now." : "Wallpaper added — it is in the catalog now.");
+      onChanged();
+      onDone?.();
+    },
+    onError: (cause) => toast.error(friendlyError(cause)),
+  });
+  const deleteMutation = useMutation({
+    mutationFn: () => remove({ data: { id: wallpaper?.id ?? "" } }),
+    onSuccess: () => {
+      toast.success("Wallpaper removed from the catalog.");
+      onChanged();
+    },
+    onError: (cause) => toast.error(friendlyError(cause)),
+  });
+
+  return (
+    <form
+      className="glass-panel space-y-5 p-6 sm:p-8"
+      onSubmit={(event) => {
+        event.preventDefault();
+        saveMutation.mutate();
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-xl font-black tracking-tight">{wallpaper ? wallpaper.name : "New wallpaper"}</h3>
+        <span className="status-pill">{form.isPublished ? "Published" : "Unpublished"}</span>
+      </div>
+      {form.thumbUrl ? (
+        <img src={form.thumbUrl} alt="" className="aspect-video w-full max-w-sm rounded-xl object-cover" loading="lazy" />
+      ) : null}
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <Field label="Name">
+          <input className="form-input" value={form.name} onChange={(e) => set({ name: e.target.value })} required maxLength={160} placeholder="Santa Hat Snowfall (Live)" />
+        </Field>
+        <Field label="Type">
+          <select
+            className="form-input"
+            value={form.type}
+            onChange={(e) => set({ type: e.target.value as Wallpaper["type"] })}
+          >
+            <option value="video">Video (live MP4)</option>
+            <option value="image">Image</option>
+            <option value="gif">GIF</option>
+          </select>
+        </Field>
+        <Field label="Published">
+          <label className="flex min-h-12 items-center gap-3 text-lg font-semibold">
+            <input
+              type="checkbox"
+              className="h-5 w-5"
+              checked={form.isPublished}
+              onChange={(e) => set({ isPublished: e.target.checked })}
+            />
+            Show in McOS Live
+          </label>
+        </Field>
+      </div>
+      <Field label="File URL" hint="Direct download link to the MP4 / image / GIF (Google Drive anyone-with-link works).">
+        <input className="form-input" type="url" value={form.url} onChange={(e) => set({ url: e.target.value })} required placeholder="https://…" />
+      </Field>
+      <Field label="Thumbnail URL" hint="Small preview image shown in the catalog grid. Optional but recommended.">
+        <input className="form-input" type="url" value={form.thumbUrl} onChange={(e) => set({ thumbUrl: e.target.value })} placeholder="https://…" />
+      </Field>
+      <div className="flex flex-wrap gap-3">
+        <Button type="submit" className="gradient-button" disabled={saveMutation.isPending}>
+          <Save className="h-4 w-4" /> {saveMutation.isPending ? "Saving…" : wallpaper ? "Save wallpaper" : "Add wallpaper"}
+        </Button>
+        {wallpaper ? (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={deleteMutation.isPending}
+            onClick={() => {
+              if (window.confirm(`Remove “${wallpaper.name}” from the McOS Live catalog? This goes live immediately.`)) {
+                deleteMutation.mutate();
+              }
+            }}
+          >
+            <Trash2 className="h-4 w-4" /> Delete
+          </Button>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
 function UsersSection({ users }: { users: Profile[] }) {
   const [search, setSearch] = useState("");
   const visible = users.filter(
@@ -921,6 +1098,7 @@ const API_ENDPOINTS: Array<{ method: string; path: string; auth: string; purpose
   { method: "POST", path: "/api/public/cloud/settings-backup", auth: "Bearer token", purpose: "{device_id, blob} — settings/personalization backup for a device." },
   { method: "GET", path: "/api/public/cloud/settings-backup?device_id=…", auth: "Bearer token", purpose: "Latest settings backup, for restore on a new PC." },
   { method: "GET", path: "/api/public/release/latest", auth: "Public", purpose: "{version, notes, iso_url, iso_sha256, iso_size_bytes} — how McOS and USB Maker find the current release." },
+  { method: "GET", path: "/api/public/wallpapers", auth: "Public", purpose: "{wallpapers: [{id, name, type, url, thumb_url, created_at}]} — the McOS Live catalog, published rows newest first. Manage it in the Wallpapers tab." },
 ];
 
 function ApiDocsSection() {
