@@ -57,6 +57,13 @@
       "when": 1797732758901,
       "tag": "0007_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797954109222,
+      "tag": "0008_wallpapers",
+      "breakpoints": true
     }
   ]
 }
