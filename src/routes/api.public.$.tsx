@@ -35,7 +35,7 @@ import type { Json } from "@/integrations/supabase/types";
 //   POST   keys/claim              (Bearer; claim/recover personal key)
 //   POST   keys/reveal             (Bearer) { key_id }
 //   GET    app/latest              (public, McOS Home auto-update)
-//   GET    wallpapers              (public, McOS Live catalog; CORS open)
+//   GET    wallpapers              (public, McOS Live catalog incl. season tag; CORS open)
 //   POST   auth/passkey/login/start    { code_challenge, redirect_port, state? }
 //                                      native in-app ceremony: { code_challenge, native: true, state? }
 //                                      (no loopback redirect; finish returns code+state in
@@ -2138,7 +2138,10 @@ async function handleNews(admin: Admin): Promise<Response> {
 // the query fails, an empty catalog is returned instead of an error so the
 // app can fall back to its bundled wallpapers.
 
-const WALLPAPER_COLUMNS = "id,name,type,url,thumb_url,created_at";
+const WALLPAPER_COLUMNS = "id,name,type,url,thumb_url,season,created_at";
+// Pre-0009 databases have no season column yet; retry without it (season
+// then reports null) instead of returning an empty catalog.
+const WALLPAPER_COLUMNS_LEGACY = "id,name,type,url,thumb_url,created_at";
 const WALLPAPERS_MAX = 200;
 const WALLPAPER_CORS_HEADERS = { "Access-Control-Allow-Origin": "*" };
 
@@ -2154,18 +2157,25 @@ type WallpaperRow = {
   type: string;
   url: string;
   thumb_url: string | null;
+  season?: string | null;
   created_at: string;
 };
 
 async function handleWallpapers(request: Request, admin: Admin): Promise<Response> {
   rateLimit(request, "wallpapers-read", 120, 10 * 60 * 1000);
-  const { data, error } = await wallpapersDb(admin)
-    .from("wallpapers")
-    .select(WALLPAPER_COLUMNS)
-    .eq("is_published", true)
-    .order("created_at", { ascending: false })
-    .order("id")
-    .limit(WALLPAPERS_MAX);
+  const fetchWallpapers = (columns: string) =>
+    wallpapersDb(admin)
+      .from("wallpapers")
+      .select(columns)
+      .eq("is_published", true)
+      .order("created_at", { ascending: false })
+      .order("id")
+      .limit(WALLPAPERS_MAX);
+  let { data, error } = await fetchWallpapers(WALLPAPER_COLUMNS);
+  if (error) {
+    console.error("[api/public] wallpapers season query failed, retrying legacy", error);
+    ({ data, error } = await fetchWallpapers(WALLPAPER_COLUMNS_LEGACY));
+  }
   if (error) {
     console.error("[api/public] wallpapers query failed", error);
     return jsonResponse({ wallpapers: [] }, 200, WALLPAPER_CORS_HEADERS);
@@ -2176,6 +2186,7 @@ async function handleWallpapers(request: Request, admin: Admin): Promise<Respons
     type: row.type,
     url: row.url,
     thumb_url: row.thumb_url,
+    season: row.season ?? null,
     created_at: row.created_at,
   }));
   return jsonResponse({ wallpapers }, 200, WALLPAPER_CORS_HEADERS);
