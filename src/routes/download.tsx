@@ -26,6 +26,14 @@ const mcosHome = {
   },
 };
 
+const lilMcOs = {
+  version: "1.0.1",
+  url: "https://drive.usercontent.google.com/download?id=1xDuE1ahm_8EQ1Zu3tB9hURntPIR0mKiS&export=download&confirm=t",
+  size: 1_661_272_064,
+  sha256: "7bdc8a82dae792a6e90a65faa711d414b4fe4abf5574c660daee78858d4138bb",
+};
+const lilMcOsSize = `${(lilMcOs.size / 1_000_000_000).toFixed(2)} GB`;
+
 /**
  * Start a file download without leaving getmcos. The download URLs serve
  * `Content-Disposition: attachment`, but Google Drive also sends
@@ -99,12 +107,12 @@ function DownloadPage() {
   // this page never leaves; the click handler only shows the slide-in panel.
   // Modified clicks keep normal link behavior without the panel.
   const downloadClick =
-    (fileLabel: string, sizeBytes?: number | null) =>
+    (fileLabel: string, sizeBytes?: number | null, sizeLabel?: string) =>
     (event: MouseEvent<HTMLAnchorElement>) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
       showNotice(
         "Download starting",
-        `${fileLabel}${sizeBytes ? ` · ${formatBytes(sizeBytes)}` : ""} — staying right here on getmcos.`,
+        `${fileLabel}${sizeBytes ? ` · ${sizeLabel ?? formatBytes(sizeBytes)}` : ""} — staying right here on getmcos.`,
       );
     };
   // The claim flow downloads after an async server call, when popup blockers
@@ -334,6 +342,50 @@ function DownloadPage() {
         <p className="mt-5 text-muted-foreground">
           Windows may warn that the app is unsigned — that is expected for now. Check the SHA-256 above matches your
           download before running it.
+        </p>
+      </section>
+      <section className="glass-panel relative mt-10 overflow-hidden border-primary/30 p-7 sm:p-10" aria-labelledby="lilmcos-heading">
+        <div className="absolute inset-x-0 top-0 h-1 bg-primary" aria-hidden="true" />
+        <p className="eyebrow text-primary">A separate little line</p>
+        <h2 id="lilmcos-heading" className="mt-3 text-4xl font-black">LilMcOS {lilMcOs.version}</h2>
+        <p className="mt-5 text-lg leading-8 text-muted-foreground">
+          LilMcOS is a separate fork of McOS 2026.12.23.10-linux with its own blue look, aura wallpaper, a
+          frame-by-frame video boot screen with its own audio (any key or click skips it), 20 extra preinstalled
+          apps and games, and Roblox (Sober) preinstalled in the ISO. First Sober launch still downloads Roblox
+          and asks for a Roblox account (choose Automatic).
+        </p>
+        <p className="mt-5 text-lg leading-8 text-muted-foreground">
+          <span className="font-bold text-foreground">A few of the 20 extra apps and games:</span> Dice Roller,
+          Focus Timer, Password Maker, Morse Code, Simon, Whack-a-Mole, Flappy Lil, Pixel Art, Habit Tracker,
+          Shopping List, Rock Paper Scissors, and more.
+        </p>
+        <dl className="mt-7 grid gap-4 sm:grid-cols-2">
+          <div className="glass-subtle border-primary/25 p-5">
+            <dt className="text-sm text-muted-foreground">File size</dt>
+            <dd className="mt-1 text-xl font-bold">{lilMcOsSize}</dd>
+            <p className="mt-1 text-sm text-muted-foreground">{lilMcOs.size.toLocaleString("en-US")} bytes</p>
+          </div>
+          <div className="glass-subtle border-primary/25 p-5">
+            <dt className="text-sm text-muted-foreground">SHA-256</dt>
+            <dd className="mt-1 break-all font-mono text-sm">{lilMcOs.sha256}</dd>
+            <div className="mt-3">
+              <CopyButton value={lilMcOs.sha256} label="Copy checksum" />
+            </div>
+          </div>
+        </dl>
+        <Button asChild className="mt-7 bg-primary text-primary-foreground hover:bg-primary/90" size="lg">
+          <a
+            href={lilMcOs.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={downloadClick(`LilMcOS ${lilMcOs.version} ISO`, lilMcOs.size, lilMcOsSize)}
+          >
+            <Download className="h-5 w-5" /> Download LilMcOS {lilMcOs.version} ISO
+          </a>
+        </Button>
+        <p className="glass-subtle mt-7 border-primary/25 p-5 text-lg leading-8 text-muted-foreground">
+          LilMcOS is its own line with its own updates — it will not update into regular McOS, and regular McOS
+          will not update into LilMcOS.
         </p>
       </section>
       <div className="mt-10">
