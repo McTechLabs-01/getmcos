@@ -15,7 +15,7 @@ export const submitSupportMessage = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: row, error } = await supabaseAdmin
       .from("support_messages")
-      .insert({ name: data.name, email: data.email, message: data.message })
+      .insert({ name: data.name, email: data.email, message: data.message } as never)
       .select("id")
       .single();
     if (error) throw new Error("Your message could not be saved. Please try again.");
@@ -30,6 +30,6 @@ export const submitSupportMessage = createServerFn({ method: "POST" })
       message: data.message,
       id: row?.id,
     });
-    await recordNotificationStatus(supabaseAdmin, row?.id, notification);
+    await recordNotificationStatus(supabaseAdmin as never, row?.id, notification);
     return { success: true, notification };
   });

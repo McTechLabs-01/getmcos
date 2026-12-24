@@ -27,6 +27,7 @@ import type { Json } from "@/integrations/supabase/types";
 //   GET    notes                   (Bearer) -> { notes: [{ id, title, body, created_at, updated_at }] }
 //   POST   notes                   (Bearer) { id?, title, body } -> { note: {...} } (create/update own)
 //   DELETE notes?id=               (Bearer) -> { ok: true } (own only)
+//   POST   mcai/chat               (Bearer) { prompt, context? } -> { reply, actions, model }
 //   POST   cloud/settings-backup   (Bearer) { device_id | fingerprint, settings }
 //   GET    cloud/settings-backup   (Bearer) ?device_id=
 //   GET    release/latest          (public)
@@ -918,7 +919,7 @@ async function handleSupportPost(
   const name = auth.profile.display_name?.trim() || email.split("@")[0] || "McOS user";
   const { data, error } = await admin
     .from("support_messages")
-    .insert({ name, email, message: fullMessage })
+    .insert({ name, email, message: fullMessage } as never)
     .select("id,status,created_at")
     .single();
   if (error || !data) {
@@ -934,10 +935,10 @@ async function handleSupportPost(
     email,
     subject,
     message,
-    diagnostics,
+    ...(diagnostics ? { diagnostics } : {}),
     id: data.id,
   });
-  await recordNotificationStatus(admin, data.id, notification);
+  await recordNotificationStatus(admin as never, data.id, notification);
   return jsonResponse({
     ok: true,
     id: data.id,
@@ -2228,6 +2229,82 @@ async function handlePasskeyDelete(request: Request, admin: Admin, url: URL): Pr
   return jsonResponse({ success: true });
 }
 
+const MCAI_ACTIONS = [
+  "open_app",
+  "create_file",
+  "move_mouse",
+  "click_mouse",
+  "type_text",
+  "set_volume",
+  "snap_window",
+  "open_settings",
+  "screenshot",
+] as const;
+
+export async function handleMcaiChat(request: Request) {
+  const body = await request.json().catch(() => ({}));
+  const prompt = String(body?.prompt ?? "").slice(0, 2000).trim();
+  const context = String(body?.context ?? "").slice(0, 500);
+  if (!prompt) {
+    return Response.json(
+      { error: { code: "invalid_request", message: "prompt is required" } },
+      { status: 400 },
+    );
+  }
+  const key = process.env["GROQ_API_KEY"];
+  if (!key) {
+    return Response.json(
+      { error: { code: "mcai_not_configured", message: "Live McAI is not configured yet." } },
+      { status: 503 },
+    );
+  }
+  const model = process.env["MCAI_GROQ_MODEL"] || "qwen/qwen3.8-27b";
+  const system = [
+    "You are McAI Copilot inside McOS, a friendly OS for old PCs and older users.",
+    'Reply briefly and plainly. Return ONLY JSON: {"reply": string, "actions": []}.',
+    "Actions are proposals; McOS asks the user before running any of them.",
+    "Allowed action types: " + MCAI_ACTIONS.join(", ") + ".",
+    "open_app: {type, app}. create_file: {type, path (basename .txt/.md), content}.",
+    "move_mouse/click_mouse: {type, x, y} with x,y 0-1000. type_text: {type, text}.",
+    "set_volume: {type, volume 0-100}. snap_window: {type, layout: left|right|full|top-left|top-right|bottom-left|bottom-right|left-third|center-third|right-third}.",
+    "open_settings/screenshot: {type}. Never propose shell, delete, install, power, or paths outside Documents.",
+    "Context: " + context,
+  ].join("\n");
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: prompt },
+      ],
+      temperature: 0.6,
+      max_completion_tokens: 700,
+      reasoning_effort: "none",
+      response_format: { type: "json_object" },
+    }),
+  });
+  if (!res.ok) {
+    return Response.json(
+      { error: { code: "mcai_upstream", message: "Live McAI could not answer right now." } },
+      { status: 502 },
+    );
+  }
+  const data: any = await res.json();
+  let parsed: any = {};
+  try {
+    parsed = JSON.parse(data?.choices?.[0]?.message?.content ?? "{}");
+  } catch {
+    // Fall through to the friendly fallback below.
+  }
+  const reply = String(parsed?.reply ?? "Sorry, I could not answer that.").slice(0, 1200);
+  const actions = Array.isArray(parsed?.actions)
+    ? parsed.actions.filter((a: any) => MCAI_ACTIONS.includes(a?.type)).slice(0, 6)
+    : [];
+  return Response.json({ reply, actions, model });
+}
+
 const KNOWN_PATHS = new Set([
   "auth/signup",
   "auth/login",
@@ -2247,6 +2324,7 @@ const KNOWN_PATHS = new Set([
   "cloud/share",
   "support",
   "notes",
+  "mcai/chat",
   "cloud/settings-backup",
   "release/latest",
   "app/latest",
@@ -2377,6 +2455,9 @@ async function handleApiRequest(request: Request): Promise<Response> {
     // Everything below requires a signed-in account.
     const auth = await requireAuth(request, admin);
     switch (route) {
+      case "POST mcai/chat":
+        rateLimit(request, "mcai", 30, 60_000);
+        return await handleMcaiChat(request);
       case "POST auth/logout": {
         const { error } = await admin.auth.admin.signOut(auth.token);
         if (error) throw new ApiError(500, "internal_error", "Sign-out could not be completed.");
