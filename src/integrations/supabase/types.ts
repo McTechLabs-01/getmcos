@@ -315,6 +315,119 @@ export type Database = {
           },
         ]
       }
+      notes: {
+        Row: {
+          body: string
+          created_at: string
+          id: string
+          title: string
+          updated_at: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          body?: string
+          created_at?: string
+          id?: string
+          title?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          body?: string
+          created_at?: string
+          id?: string
+          title?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "notes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      passkey_credentials: {
+        Row: {
+          alg: number
+          created_at: string
+          credential_id: string
+          last_used_at: string | null
+          public_key: NonNullable<Json>
+          sign_count: number
+          transports: string | null
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          alg: number
+          created_at?: string
+          credential_id: string
+          last_used_at?: string | null
+          public_key: NonNullable<Json>
+          sign_count?: number
+          transports?: string | null
+          user_id: string
+        }
+        Update: {
+          alg?: number
+          created_at?: string
+          credential_id?: string
+          last_used_at?: string | null
+          public_key?: NonNullable<Json>
+          sign_count?: number
+          transports?: string | null
+          user_id?: string
+        }
+        Relationships: []
+      }
+      passkey_tickets: {
+        Row: {
+          challenge: string
+          code_challenge: string | null
+          code_hash: string | null
+          consumed_at: string | null
+          created_at: string
+          expires_at: string
+          id: string
+          kind: string
+          redirect_port: number | null
+          state: string | null
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          challenge: string
+          code_challenge?: string | null
+          code_hash?: string | null
+          consumed_at?: string | null
+          created_at?: string
+          expires_at: string
+          id: string
+          kind: string
+          redirect_port?: number | null
+          state?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          challenge?: string
+          code_challenge?: string | null
+          code_hash?: string | null
+          consumed_at?: string | null
+          created_at?: string
+          expires_at?: string
+          id?: string
+          kind?: string
+          redirect_port?: number | null
+          state?: string | null
+          user_id?: string | null
+        }
+        Relationships: []
+      }
       product_keys: {
         Row: {
           created_at: string
@@ -540,6 +653,7 @@ export type Database = {
           id: string
           message: string
           name: string
+          notification_status: string | null
           status: string
         }
         ComputedFields: never
@@ -549,6 +663,7 @@ export type Database = {
           id?: string
           message: string
           name: string
+          notification_status?: string | null
           status?: string
         }
         Update: {
@@ -557,6 +672,7 @@ export type Database = {
           id?: string
           message?: string
           name?: string
+          notification_status?: string | null
           status?: string
         }
         Relationships: []
@@ -580,6 +696,43 @@ export type Database = {
           id?: string
           role?: Database["public"]["Enums"]["app_role"]
           user_id?: string
+        }
+        Relationships: []
+      }
+      wallpapers: {
+        Row: {
+          created_at: string
+          id: string
+          is_published: boolean
+          name: string
+          season: string | null
+          thumb_url: string | null
+          type: string
+          updated_at: string
+          url: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          id?: string
+          is_published?: boolean
+          name: string
+          season?: string | null
+          thumb_url?: string | null
+          type: string
+          updated_at?: string
+          url: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          is_published?: boolean
+          name?: string
+          season?: string | null
+          thumb_url?: string | null
+          type?: string
+          updated_at?: string
+          url?: string
         }
         Relationships: []
       }
