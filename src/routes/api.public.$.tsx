@@ -28,6 +28,7 @@ import type { Json } from "@/integrations/supabase/types";
 //   POST   notes                   (Bearer) { id?, title, body } -> { note: {...} } (create/update own)
 //   DELETE notes?id=               (Bearer) -> { ok: true } (own only)
 //   POST   mcai/chat               (Bearer) { prompt, context? } -> { reply, actions, model }
+//   POST   syntropic/chat          (Bearer) { messages, system?, context?, tools? } -> Syntropic JSON
 //   POST   cloud/settings-backup   (Bearer) { device_id | fingerprint, settings }
 //   GET    cloud/settings-backup   (Bearer) ?device_id=
 //   GET    release/latest          (public)
@@ -2305,6 +2306,87 @@ export async function handleMcaiChat(request: Request) {
   return Response.json({ reply, actions, model });
 }
 
+// --- Syntropic proxy for the Arro Browser McAI sidebar ---
+//
+// Thin proxy to Syntropic (Jack's AI). The key comes ONLY from the
+// SYNTROPIC_API_KEY server secret: never hardcoded, returned, or logged.
+// Auth + rate limit mirror mcai/chat (requireAuth in the dispatcher,
+// 30/min bucket). Model is forced server-side; chat contents are not stored.
+export async function handleSyntropicChat(request: Request) {
+  const body = await request.json().catch(() => null);
+  const messages = Array.isArray(body?.messages) ? body.messages : null;
+  if (
+    !messages ||
+    messages.length < 1 ||
+    messages.length > 50 ||
+    messages.some((m: any) => !m || typeof m.content !== "string" || m.content.length > 20000)
+  ) {
+    return Response.json(
+      {
+        error: {
+          code: "invalid_request",
+          message: "messages must be 1-50 items with string content (max 20000 chars each)",
+        },
+      },
+      { status: 400 },
+    );
+  }
+  if (body?.context !== undefined && (typeof body.context !== "string" || body.context.length > 6000)) {
+    return Response.json(
+      { error: { code: "invalid_request", message: "context must be a string (max 6000 chars)" } },
+      { status: 400 },
+    );
+  }
+  if (body?.tools !== undefined && (!Array.isArray(body.tools) || body.tools.length > 12)) {
+    return Response.json(
+      { error: { code: "invalid_request", message: "tools must be an array (max 12)" } },
+      { status: 400 },
+    );
+  }
+  if (body?.system !== undefined && typeof body.system !== "string") {
+    return Response.json(
+      { error: { code: "invalid_request", message: "system must be a string" } },
+      { status: 400 },
+    );
+  }
+  const key = process.env["SYNTROPIC_API_KEY"];
+  if (!key) {
+    return Response.json(
+      { error: { code: "syntropic_not_configured", message: "SYNTROPIC_API_KEY not configured" } },
+      { status: 503 },
+    );
+  }
+  const payload: Record<string, unknown> = {
+    model: "syntropic-one-5-6",
+    messages: messages.map((m: any) => ({
+      role: ["user", "assistant", "tool"].includes(m.role) ? m.role : "user",
+      content: m.content,
+      ...(m.role === "tool" && typeof m.name === "string" ? { name: m.name.slice(0, 64) } : {}),
+    })),
+  };
+  if (typeof body.system === "string" && body.system) payload.system = body.system.slice(0, 4000);
+  if (typeof body.context === "string" && body.context) payload.context = body.context;
+  if (Array.isArray(body.tools) && body.tools.length) payload.tools = body.tools;
+  let res: Response;
+  try {
+    res = await fetch("https://syntropic.base44.app/api/public-routes/v1/chat", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    return Response.json(
+      { error: { code: "syntropic_upstream", message: "Syntropic could not be reached." } },
+      { status: 502 },
+    );
+  }
+  const text = await res.text();
+  return new Response(text, {
+    status: res.status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
 const KNOWN_PATHS = new Set([
   "auth/signup",
   "auth/login",
@@ -2325,6 +2407,7 @@ const KNOWN_PATHS = new Set([
   "support",
   "notes",
   "mcai/chat",
+  "syntropic/chat",
   "cloud/settings-backup",
   "release/latest",
   "app/latest",
@@ -2458,6 +2541,9 @@ async function handleApiRequest(request: Request): Promise<Response> {
       case "POST mcai/chat":
         rateLimit(request, "mcai", 30, 60_000);
         return await handleMcaiChat(request);
+      case "POST syntropic/chat":
+        rateLimit(request, "syntropic", 30, 60_000);
+        return await handleSyntropicChat(request);
       case "POST auth/logout": {
         const { error } = await admin.auth.admin.signOut(auth.token);
         if (error) throw new ApiError(500, "internal_error", "Sign-out could not be completed.");
