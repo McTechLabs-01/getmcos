@@ -2357,7 +2357,8 @@ export async function handleSyntropicChat(request: Request) {
     );
   }
   const payload: Record<string, unknown> = {
-    model: "syntropic-one-5-6",
+    // 4.5: client may pick 5-6 (default) or 5-5 (fallback); nothing else.
+    model: body?.model === "syntropic-one-5-5" ? "syntropic-one-5-5" : "syntropic-one-5-6",
     messages: messages.map((m: any) => ({
       role: ["user", "assistant", "tool"].includes(m.role) ? m.role : "user",
       content: m.content,
