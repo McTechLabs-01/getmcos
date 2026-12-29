@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
-  Cloud, Download, FileClock, Folder, HardDrive, HelpCircle, Home, KeyRound,
+  Cloud, Download, FileClock, Folder, Gamepad2, HardDrive, HelpCircle, Home, KeyRound,
   LogIn, LogOut, Menu, Monitor, Moon, Settings, ShieldCheck, Sparkles, Sun, UserRound, X,
   type LucideIcon,
 } from "lucide-react";
@@ -10,7 +10,7 @@ import { McosBadge, McosWordmark } from "@/components/McosLogo";
 import { useTheme } from "@/components/ThemeProvider";
 import { cn } from "@/lib/utils";
 
-type NavTarget = "/" | "/features" | "/security" | "/cloud" | "/download" | "/support" | "/changelog" | "/devices" | "/keys" | "/files" | "/settings" | "/admin" | "/sign-in";
+type NavTarget = "/" | "/features" | "/security" | "/cloud" | "/download" | "/support" | "/changelog" | "/game" | "/devices" | "/keys" | "/files" | "/settings" | "/admin" | "/sign-in";
 type NavItem = { to: NavTarget; label: string; icon: LucideIcon; motion?: string };
 
 /* Slim icon rail (Jack's ref): main icons only, generous spacing,
@@ -33,6 +33,7 @@ const menuPublic: NavItem[] = [
   { to: "/download", label: "Download", icon: Download },
   { to: "/support", label: "Support", icon: HelpCircle },
   { to: "/changelog", label: "Changelog", icon: FileClock },
+  { to: "/game", label: "Ribbon City", icon: Gamepad2 },
 ];
 const menuAccount: NavItem[] = [
   { to: "/devices", label: "My Devices", icon: Monitor },

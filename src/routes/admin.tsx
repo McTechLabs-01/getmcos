@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
   BarChart3, BookOpenText, Download, FileText, Image as ImageIcon, KeyRound, LifeBuoy,
-  LockKeyhole, Plus, Save, ShieldCheck, Trash2, UploadCloud, Users,
+  Gamepad2, LockKeyhole, Plus, Save, ShieldCheck, Trash2, UploadCloud, Users,
 } from "lucide-react";
 import * as tus from "tus-js-client";
 import { toast } from "sonner";
@@ -17,10 +17,10 @@ import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  deleteContentBlock, deleteRelease, deleteWallpaper, getAdminOverview, issueKeyAdmin,
-  listWallpapersAdmin, revokeKeyAdmin, saveContentBlock, saveRelease, saveWallpaper,
+  deleteContentBlock, deleteGameRelease, deleteRelease, deleteWallpaper, getAdminOverview, issueKeyAdmin,
+  listGameReleasesAdmin, listWallpapersAdmin, revokeKeyAdmin, saveContentBlock, saveGameRelease, saveRelease, saveWallpaper,
   setSupportStatus, updateUserAdmin,
-  type AdminOverview, type Wallpaper,
+  type AdminOverview, type GameRelease, type Wallpaper,
 } from "@/lib/admin.functions";
 import type { ContentBlock, Profile, Release } from "@/lib/types";
 import { formatBytes, formatDate, formatDateTime, friendlyError } from "@/lib/format";
@@ -35,6 +35,7 @@ const TABS = [
   { id: "content", label: "Content", icon: FileText },
   { id: "releases", label: "Releases", icon: Download },
   { id: "wallpapers", label: "Wallpapers", icon: ImageIcon },
+  { id: "game", label: "Game Patches", icon: Gamepad2 },
   { id: "users", label: "Users", icon: Users },
   { id: "keys", label: "Keys", icon: KeyRound },
   { id: "support", label: "Support", icon: LifeBuoy },
@@ -150,6 +151,7 @@ function AdminDashboard() {
           {tab === "content" ? <ContentSection blocks={overview.contentBlocks} /> : null}
           {tab === "releases" ? <ReleasesSection releases={overview.releases} /> : null}
           {tab === "wallpapers" ? <WallpapersSection /> : null}
+          {tab === "game" ? <GamePatchesSection /> : null}
           {tab === "users" ? <UsersSection users={overview.users} /> : null}
           {tab === "keys" ? <KeysSection overview={overview} /> : null}
           {tab === "support" ? <SupportSection overview={overview} /> : null}
@@ -606,6 +608,102 @@ function ReleaseEditor({ release, onDone }: { release: Release | null; onDone?: 
             <Trash2 className="h-4 w-4" /> Delete
           </Button>
         ) : null}
+      </div>
+    </form>
+  );
+}
+
+function GamePatchesSection() {
+  const queryClient = useQueryClient();
+  const fetchReleases = useServerFn(listGameReleasesAdmin);
+  const q = useQuery({ queryKey: ["admin-game-releases"], queryFn: async () => (await fetchReleases()) as { releases: GameRelease[] } });
+  const [adding, setAdding] = useState(false);
+  const refresh = () => void queryClient.invalidateQueries({ queryKey: ["admin-game-releases"] });
+  const releases = q.data?.releases ?? [];
+  return (
+    <div className="space-y-6">
+      <section className="glass-panel p-6 sm:p-8">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-2xl font-black tracking-tight">Ribbon City AAA patches</h2>
+            <p className="mt-2 max-w-3xl text-lg leading-8 text-muted-foreground">
+              Published patches are live immediately at <code>GET /api/public/game/manifest</code> and on
+              the <code>/game</code> page. Host .mcapp/.exe/.deb files anywhere with a direct link
+              (Drive anyone-with-link works) and paste URLs here. Separate from McOS updates.
+            </p>
+          </div>
+          <Button type="button" className="gradient-button" onClick={() => setAdding((v) => !v)}>
+            <Plus className="h-4 w-4" /> {adding ? "Close new patch" : "Publish patch"}
+          </Button>
+        </div>
+      </section>
+      {adding ? <GameReleaseEditor release={null} onChanged={refresh} onDone={() => setAdding(false)} /> : null}
+      {q.isPending ? <LoadingState label="Loading game patches…" />
+        : q.isError ? <EmptyState title="Game patches could not be loaded" body={friendlyError(q.error)} action={<Button className="gradient-button" onClick={() => void q.refetch()}>Try again</Button>} />
+        : releases.map((r) => <GameReleaseEditor key={r.id} release={r} onChanged={refresh} />)}
+    </div>
+  );
+}
+
+function GameReleaseEditor({ release, onChanged, onDone }: { release: GameRelease | null; onChanged: () => void; onDone?: () => void }) {
+  const save = useServerFn(saveGameRelease);
+  const remove = useServerFn(deleteGameRelease);
+  const [form, setForm] = useState({
+    version: release?.version ?? "", channel: (release?.channel ?? "stable") as "stable" | "preview",
+    notes: release?.notes ?? "", mcappUrl: release?.mcapp_url ?? "", exeUrl: release?.exe_url ?? "",
+    debUrl: release?.deb_url ?? "", sha256: release?.sha256 ?? "",
+    sizeBytes: release?.size_bytes != null ? String(release.size_bytes) : "",
+    mandatory: release?.mandatory ?? false, isPublished: release?.is_published ?? true,
+  });
+  const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
+  const saveMutation = useMutation({
+    mutationFn: () => save({ data: {
+      id: release?.id ?? null, version: form.version, channel: form.channel, notes: form.notes,
+      mcappUrl: form.mcappUrl || null, exeUrl: form.exeUrl || null, debUrl: form.debUrl || null,
+      sha256: form.sha256 || null, sizeBytes: form.sizeBytes ? Number(form.sizeBytes) : null,
+      mandatory: form.mandatory, isPublished: form.isPublished,
+    } }),
+    onSuccess: () => { toast.success("Patch saved — the game manifest is live now."); onChanged(); onDone?.(); },
+    onError: (cause) => toast.error(friendlyError(cause)),
+  });
+  const deleteMutation = useMutation({
+    mutationFn: () => remove({ data: { id: release?.id ?? "" } }),
+    onSuccess: () => { toast.success("Patch removed."); onChanged(); },
+    onError: (cause) => toast.error(friendlyError(cause)),
+  });
+  return (
+    <form className="glass-panel space-y-5 p-6 sm:p-8" onSubmit={(e) => { e.preventDefault(); saveMutation.mutate(); }}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-xl font-black tracking-tight">{release ? `Version ${release.version}` : "New patch"}</h3>
+        <span className="status-pill">{form.isPublished ? "Published" : "Unpublished"}</span>
+      </div>
+      <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <Field label="Version"><input className="form-input" value={form.version} onChange={(e) => set({ version: e.target.value })} required maxLength={80} placeholder="0.2.0" /></Field>
+        <Field label="Channel">
+          <select className="form-input" value={form.channel} onChange={(e) => set({ channel: e.target.value as "stable" | "preview" })}>
+            <option value="stable">Stable</option><option value="preview">Preview</option>
+          </select>
+        </Field>
+        <Field label="Size (bytes)"><input className="form-input" type="number" min="0" value={form.sizeBytes} onChange={(e) => set({ sizeBytes: e.target.value })} /></Field>
+      </div>
+      <Field label="Patch notes"><textarea className="form-input min-h-32" value={form.notes} onChange={(e) => set({ notes: e.target.value })} maxLength={8000} placeholder="What changed in this patch…" /></Field>
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Field label="McOS .mcapp URL"><input className="form-input" type="url" value={form.mcappUrl} onChange={(e) => set({ mcappUrl: e.target.value })} placeholder="https://…" /></Field>
+        <Field label="Windows .exe URL"><input className="form-input" type="url" value={form.exeUrl} onChange={(e) => set({ exeUrl: e.target.value })} placeholder="https://…" /></Field>
+        <Field label="Linux .deb URL"><input className="form-input" type="url" value={form.debUrl} onChange={(e) => set({ debUrl: e.target.value })} placeholder="https://…" /></Field>
+      </div>
+      <Field label="SHA-256"><input className="form-input font-mono text-sm" value={form.sha256} onChange={(e) => set({ sha256: e.target.value })} maxLength={128} placeholder="abc123…" /></Field>
+      <div className="flex flex-wrap gap-6">
+        <label className="flex min-h-12 items-center gap-3 text-lg font-semibold">
+          <input type="checkbox" className="h-5 w-5" checked={form.isPublished} onChange={(e) => set({ isPublished: e.target.checked })} /> Published
+        </label>
+        <label className="flex min-h-12 items-center gap-3 text-lg font-semibold">
+          <input type="checkbox" className="h-5 w-5" checked={form.mandatory} onChange={(e) => set({ mandatory: e.target.checked })} /> Mandatory update
+        </label>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <Button type="submit" className="gradient-button" disabled={saveMutation.isPending}><Save className="h-4 w-4" /> Save patch</Button>
+        {release ? <Button type="button" variant="outline" onClick={() => deleteMutation.mutate()} disabled={deleteMutation.isPending}><Trash2 className="h-4 w-4" /> Delete</Button> : null}
       </div>
     </form>
   );

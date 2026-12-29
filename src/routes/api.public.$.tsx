@@ -38,6 +38,9 @@ import type { Json } from "@/integrations/supabase/types";
 //   POST   keys/reveal             (Bearer) { key_id }
 //   GET    app/latest              (public, McOS Home auto-update)
 //   GET    wallpapers              (public, McOS Live catalog incl. season tag; CORS open)
+//   GET    game/manifest           (public, Ribbon City AAA patch manifest JSON; CORS open)
+//   GET    game/releases           (public, Ribbon City AAA patch history; CORS open)
+//   GET    game/manifest.txt       (public, Ribbon City AAA key=value manifest)
 //   POST   auth/passkey/login/start    { code_challenge, redirect_port, state? }
 //                                      native in-app ceremony: { code_challenge, native: true, state? }
 //                                      (no loopback redirect; finish returns code+state in
@@ -2194,6 +2197,67 @@ async function handleWallpapers(request: Request, admin: Admin): Promise<Respons
   return jsonResponse({ wallpapers }, 200, WALLPAPER_CORS_HEADERS);
 }
 
+// --- Ribbon City AAA: game patch line (separate from McOS /linux) ---
+const GAME_COLUMNS = "id,game,version,channel,notes,mcapp_url,exe_url,deb_url,sha256,size_bytes,mandatory,released_at,created_at";
+const GAME_CORS = { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" };
+const GAME_SEED = {
+  id: "seed", game: "ribbon-city", version: "0.1.0", channel: "stable",
+  notes: "Ribbon City AAA 0.1.0 - first patch server test. Open-world city chapter one coming soon.",
+  mcapp_url: null, exe_url: null, deb_url: null, sha256: null, size_bytes: null,
+  mandatory: false, released_at: "2026-12-28T00:00:00.000Z", created_at: "2026-12-28T00:00:00.000Z",
+};
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function gameDb(admin: Admin): any { return admin; }
+type GameRow = typeof GAME_SEED;
+function gameShape(row: GameRow) {
+  return {
+    game: row.game, name: "Ribbon City AAA", version: row.version, channel: row.channel,
+    notes: row.notes, released_at: row.released_at, mandatory: row.mandatory,
+    downloads: { mcapp: row.mcapp_url, exe: row.exe_url, deb: row.deb_url },
+    sha256: row.sha256, size_bytes: row.size_bytes,
+    manifest_url: "https://getmcos.lovable.app/api/public/game/manifest",
+    page_url: "https://getmcos.lovable.app/game",
+  };
+}
+async function fetchGameReleases(request: Request, admin: Admin): Promise<GameRow[]> {
+  rateLimit(request, "game-read", 240, 10 * 60 * 1000);
+  const url = new URL(request.url);
+  const game = (url.searchParams.get("game") || "ribbon-city").slice(0, 80);
+  const channel = url.searchParams.get("channel") === "preview" ? "preview" : "stable";
+  const { data, error } = await gameDb(admin).from("game_releases").select(GAME_COLUMNS)
+    .eq("game", game).eq("channel", channel).eq("is_published", true)
+    .order("released_at", { ascending: false }).order("id").limit(50);
+  if (error || !data || data.length === 0) {
+    // Table may not be migrated yet: serve the seed so the line is real
+    // from first deploy; admin-published rows take over once present.
+    if (error) console.error("[api/public] game_releases query failed, serving seed", error);
+    return channel === "stable" && game === "ribbon-city" ? [GAME_SEED] : [];
+  }
+  return data as GameRow[];
+}
+async function handleGameManifest(request: Request, admin: Admin): Promise<Response> {
+  const rows = await fetchGameReleases(request, admin);
+  if (!rows[0]) return jsonResponse({ error: { code: "no_release", message: "No game release is published yet." } }, 404, GAME_CORS);
+  return jsonResponse(gameShape(rows[0]), 200, GAME_CORS);
+}
+async function handleGameReleases(request: Request, admin: Admin): Promise<Response> {
+  const rows = await fetchGameReleases(request, admin);
+  return jsonResponse({ game: "ribbon-city", releases: rows.map(gameShape), latest: rows[0] ? gameShape(rows[0]) : null }, 200, GAME_CORS);
+}
+async function handleGameManifestTxt(request: Request, admin: Admin): Promise<Response> {
+  const rows = await fetchGameReleases(request, admin);
+  const r = rows[0];
+  if (!r) return new Response("error=no_release\n", { status: 404, headers: { "Content-Type": "text/plain", ...GAME_CORS } });
+  const lines = [
+    `game=${r.game}`, `version=${r.version}`, `channel=${r.channel}`,
+    `notes=${(r.notes || "").replace(/[\r\n]+/g, " ")}`,
+    `mcapp=${r.mcapp_url ?? ""}`, `exe=${r.exe_url ?? ""}`, `deb=${r.deb_url ?? ""}`,
+    `sha256=${r.sha256 ?? ""}`, `size_bytes=${r.size_bytes ?? ""}`,
+    `mandatory=${r.mandatory ? "1" : "0"}`, `released_at=${r.released_at}`,
+  ];
+  return new Response(lines.join("\n") + "\n", { headers: { "Content-Type": "text/plain; charset=utf-8", ...GAME_CORS } });
+}
+
 async function handlePasskeysList(request: Request, admin: Admin): Promise<Response> {
   rateLimit(request, "passkey", 60, 10 * 60 * 1000);
   const auth = await requireAuth(request, admin);
@@ -2425,6 +2489,9 @@ const KNOWN_PATHS = new Set([
   "news",
   "releases",
   "wallpapers",
+  "game/manifest",
+  "game/releases",
+  "game/manifest.txt",
 ]);
 
 async function handleApiRequest(request: Request): Promise<Response> {
@@ -2476,6 +2543,21 @@ async function handleApiRequest(request: Request): Promise<Response> {
         const admin = await getAdmin();
         return await handleWallpapers(request, admin);
       }
+      case "GET game/manifest": {
+        const admin = await getAdmin();
+        return await handleGameManifest(request, admin);
+      }
+      case "GET game/releases": {
+        const admin = await getAdmin();
+        return await handleGameReleases(request, admin);
+      }
+      case "GET game/manifest.txt": {
+        const admin = await getAdmin();
+        return await handleGameManifestTxt(request, admin);
+      }
+      case "OPTIONS game/manifest":
+      case "OPTIONS game/releases":
+      case "OPTIONS game/manifest.txt":
       case "OPTIONS wallpapers":
         return new Response(null, {
           status: 204,

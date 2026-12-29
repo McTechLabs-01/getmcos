@@ -532,3 +532,67 @@ export const deleteWallpaper = createServerFn({ method: "POST" })
     if (error) throw new Error("That wallpaper could not be deleted. Please try again.");
     return { success: true };
   });
+
+// --- Ribbon City AAA game patches (game_releases, migration 0011) ---
+export type GameRelease = {
+  id: string; game: string; version: string; channel: string; notes: string;
+  mcapp_url: string | null; exe_url: string | null; deb_url: string | null;
+  sha256: string | null; size_bytes: number | null; mandatory: boolean;
+  is_published: boolean; released_at: string; created_at: string;
+};
+const GAME_RELEASE_COLUMNS =
+  "id,game,version,channel,notes,mcapp_url,exe_url,deb_url,sha256,size_bytes,mandatory,is_published,released_at,created_at";
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function gameDb(supabaseAdmin: unknown): any { return supabaseAdmin; }
+
+export const listGameReleasesAdmin = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<{ releases: GameRelease[] }> => {
+    const supabaseAdmin = await adminClient(context);
+    const { data, error } = await gameDb(supabaseAdmin)
+      .from("game_releases").select(GAME_RELEASE_COLUMNS)
+      .order("released_at", { ascending: false }).order("id").limit(100);
+    if (error) throw new Error("Game patches could not be loaded. Has migration 0011 run?");
+    return { releases: (data ?? []) as GameRelease[] };
+  });
+
+export const saveGameRelease = createServerFn({ method: "POST" })
+  .inputValidator((input) =>
+    z.object({
+      id: idSchema.nullable().optional(),
+      version: z.string().trim().min(1, "Give the patch a version.").max(80),
+      channel: z.enum(["stable", "preview"]),
+      notes: z.string().trim().max(8000),
+      mcappUrl: optionalUrl, exeUrl: optionalUrl, debUrl: optionalUrl,
+      sha256: optionalText(128),
+      sizeBytes: z.number().int().min(0).nullable().optional(),
+      mandatory: z.boolean(), isPublished: z.boolean(),
+    }).parse(input),
+  )
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ data, context }) => {
+    const supabaseAdmin = await adminClient(context);
+    const row = {
+      game: "ribbon-city", version: data.version, channel: data.channel, notes: data.notes,
+      mcapp_url: data.mcappUrl, exe_url: data.exeUrl, deb_url: data.debUrl,
+      sha256: data.sha256, size_bytes: data.sizeBytes ?? null,
+      mandatory: data.mandatory, is_published: data.isPublished,
+      released_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+    };
+    const query = data.id
+      ? gameDb(supabaseAdmin).from("game_releases").update(row).eq("id", data.id)
+      : gameDb(supabaseAdmin).from("game_releases").insert(row);
+    const { data: saved, error } = await query.select(GAME_RELEASE_COLUMNS).single();
+    if (error || !saved) throw new Error("That patch could not be saved. Check the version/channel is not already published.");
+    return { release: saved as GameRelease };
+  });
+
+export const deleteGameRelease = createServerFn({ method: "POST" })
+  .inputValidator((input) => z.object({ id: idSchema }).parse(input))
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ data, context }) => {
+    const supabaseAdmin = await adminClient(context);
+    const { error } = await gameDb(supabaseAdmin).from("game_releases").delete().eq("id", data.id);
+    if (error) throw new Error("That patch could not be deleted. Please try again.");
+    return { success: true };
+  });

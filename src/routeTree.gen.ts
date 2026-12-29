@@ -17,6 +17,7 @@ import { Route as DevicesRouteImport } from './routes/devices'
 import { Route as DownloadRouteImport } from './routes/download'
 import { Route as FeaturesRouteImport } from './routes/features'
 import { Route as FilesRouteImport } from './routes/files'
+import { Route as GameRouteImport } from './routes/game'
 import { Route as KeysRouteImport } from './routes/keys'
 import { Route as PasskeyRouteImport } from './routes/passkey'
 import { Route as PrivacyRouteImport } from './routes/privacy'
@@ -67,6 +68,11 @@ const FeaturesRoute = FeaturesRouteImport.update({
 const FilesRoute = FilesRouteImport.update({
   id: '/files',
   path: '/files',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GameRoute = GameRouteImport.update({
+  id: '/game',
+  path: '/game',
   getParentRoute: () => rootRouteImport,
 } as any)
 const KeysRoute = KeysRouteImport.update({
@@ -134,6 +140,7 @@ export interface FileRoutesByFullPath {
   '/download': typeof DownloadRoute
   '/features': typeof FeaturesRoute
   '/files': typeof FilesRoute
+  '/game': typeof GameRoute
   '/keys': typeof KeysRoute
   '/passkey': typeof PasskeyRoute
   '/privacy': typeof PrivacyRoute
@@ -155,6 +162,7 @@ export interface FileRoutesByTo {
   '/download': typeof DownloadRoute
   '/features': typeof FeaturesRoute
   '/files': typeof FilesRoute
+  '/game': typeof GameRoute
   '/keys': typeof KeysRoute
   '/passkey': typeof PasskeyRoute
   '/privacy': typeof PrivacyRoute
@@ -177,6 +185,7 @@ export interface FileRoutesById {
   '/download': typeof DownloadRoute
   '/features': typeof FeaturesRoute
   '/files': typeof FilesRoute
+  '/game': typeof GameRoute
   '/keys': typeof KeysRoute
   '/passkey': typeof PasskeyRoute
   '/privacy': typeof PrivacyRoute
@@ -200,6 +209,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/features'
     | '/files'
+    | '/game'
     | '/keys'
     | '/passkey'
     | '/privacy'
@@ -221,6 +231,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/features'
     | '/files'
+    | '/game'
     | '/keys'
     | '/passkey'
     | '/privacy'
@@ -242,6 +253,7 @@ export interface FileRouteTypes {
     | '/download'
     | '/features'
     | '/files'
+    | '/game'
     | '/keys'
     | '/passkey'
     | '/privacy'
@@ -264,6 +276,7 @@ export interface RootRouteChildren {
   DownloadRoute: typeof DownloadRoute
   FeaturesRoute: typeof FeaturesRoute
   FilesRoute: typeof FilesRoute
+  GameRoute: typeof GameRoute
   KeysRoute: typeof KeysRoute
   PasskeyRoute: typeof PasskeyRoute
   PrivacyRoute: typeof PrivacyRoute
@@ -333,6 +346,13 @@ declare module '@tanstack/react-router' {
       path: '/files'
       fullPath: '/files'
       preLoaderRoute: typeof FilesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/game': {
+      id: '/game'
+      path: '/game'
+      fullPath: '/game'
+      preLoaderRoute: typeof GameRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/keys': {
@@ -424,6 +444,7 @@ const rootRouteChildren: RootRouteChildren = {
   DownloadRoute: DownloadRoute,
   FeaturesRoute: FeaturesRoute,
   FilesRoute: FilesRoute,
+  GameRoute: GameRoute,
   KeysRoute: KeysRoute,
   PasskeyRoute: PasskeyRoute,
   PrivacyRoute: PrivacyRoute,
