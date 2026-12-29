@@ -2202,9 +2202,17 @@ const GAME_COLUMNS = "id,game,version,channel,notes,mcapp_url,exe_url,deb_url,sh
 const GAME_CORS = { "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=60" };
 const GAME_SEED = {
   id: "seed", game: "ribbon-city", version: "0.1.0", channel: "stable",
-  notes: "Ribbon City AAA 0.1.0 - first patch server test. Open-world city chapter one coming soon.",
-  mcapp_url: null, exe_url: null, deb_url: null, sha256: null, size_bytes: null,
+  notes: "Ribbon City AAA 0.1.0 - new UI, unskippable intro, Defiance menu, real patch updates. Old UI 0.0.9 updates to new UI.",
+  mcapp_url: "https://drive.usercontent.google.com/download?id=1ahJqjAIb11sZDfmTALK0l09yF3VujmTv&export=download&confirm=t",
+  exe_url: "https://drive.usercontent.google.com/download?id=1sWRkVLem9NLpXKHlXLU2IGQEA3CiQGYE&export=download&confirm=t",
+  deb_url: "https://drive.usercontent.google.com/download?id=1mhTfqBnZNrKixElI1AgycshYkQV8CSXt&export=download&confirm=t",
+  sha256: "6caeea039f7c3facdbcc8af87c640412e80915ef2f15d02945747da91b5411ec", size_bytes: 683014,
   mandatory: false, released_at: "2026-12-28T00:00:00.000Z", created_at: "2026-12-28T00:00:00.000Z",
+};
+const GAME_DOWNLOADS_DETAIL: Record<string, { sha256: string; size_bytes: number }> = {
+  mcapp: { sha256: "6caeea039f7c3facdbcc8af87c640412e80915ef2f15d02945747da91b5411ec", size_bytes: 683014 },
+  exe: { sha256: "7b11892f5d3f2fb89b5942316600dcd82ebea278533c49de6de90b828a558a19", size_bytes: 97116798 },
+  deb: { sha256: "a77c6b007134daff3d1e4df697a7ef2180fd7bf8ec40a8e362cbdbb112462c42", size_bytes: 90973220 },
 };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function gameDb(admin: Admin): any { return admin; }
@@ -2214,6 +2222,7 @@ function gameShape(row: GameRow) {
     game: row.game, name: "Ribbon City AAA", version: row.version, channel: row.channel,
     notes: row.notes, released_at: row.released_at, mandatory: row.mandatory,
     downloads: { mcapp: row.mcapp_url, exe: row.exe_url, deb: row.deb_url },
+    downloads_detail: row.version === "0.1.0" ? GAME_DOWNLOADS_DETAIL : null,
     sha256: row.sha256, size_bytes: row.size_bytes,
     manifest_url: "https://getmcos.lovable.app/api/public/game/manifest",
     page_url: "https://getmcos.lovable.app/game",
